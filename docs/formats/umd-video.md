@@ -20,7 +20,7 @@ Status: verified.
 
 ```
 UMD_DATA.BIN              disc ID, one text line
-PSP_GAME/SYSDIR/UPDATE/   firmware updater (on 2 of 5 discs; ignore)
+PSP_GAME/SYSDIR/UPDATE/   firmware updater (on 12 of 23 discs; ignore)
 UMD_VIDEO/
   PARAM.SFO               TITLE, PARENTAL_LEVEL, MUSIC_VIDEO
   ICON0.PNG  PIC1.PNG     XMB icon and background
@@ -244,7 +244,7 @@ The PTS of the first packet is the time when the subtitle appears.
 
 ## `.RCO`
 
-The disc menus: PNG images, widget and animation tables, and a compiled script, in the PSP's RCO resource format. [docs/research/umd-menus.md](../research/umd-menus.md) describes the layout and what the scripts need from the player. The player does not run menus yet.
+The disc menus: PNG images, widget and animation tables, and a compiled script, in the PSP's RCO resource format. [docs/research/umd-menus.md](../research/umd-menus.md) describes the layout and what the scripts need from the player. The player runs the menus with `src/core/rco.c` and `src/core/vsmx.c`.
 
 ## Sources
 
