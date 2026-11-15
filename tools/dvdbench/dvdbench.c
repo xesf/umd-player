@@ -27,6 +27,7 @@
 #include "font8x8.h"
 
 int _newlib_heap_size_user = 192 * 1024 * 1024;
+const SceSize sceUserMainThreadStackSize = 1024 * 1024;   /* read by vita-elf-create */
 
 #define DIR_PATH    "ux0:data/dvdbench"
 #define MAX_SECONDS 30          /* video read per file */
@@ -307,7 +308,7 @@ static void run_audio(const track *a, int mhz)
 static void bench(const char *name)
 {
     char path[256];
-    track v, a;
+    static track v, a;  /* 128 KB each: too big for the main thread's stack */
 
     memset(&v, 0, sizeof v);
     memset(&a, 0, sizeof a);
