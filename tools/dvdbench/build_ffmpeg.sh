@@ -1,7 +1,8 @@
 #!/bin/sh
 # Cross-compiles a small FFmpeg for the Vita: the MPEG-2 video and AC-3 decoders, the
 # MPEG-PS demuxer and the file protocol, with NEON and pthreads. Only dvdbench links it;
-# the player itself links no media library. The VitaSDK `ffmpeg` package has no MPEG-2
+# the player itself links no media library. The raw mpegvideo demuxer is needed too: the
+# MPEG-PS demuxer finds the video codec with its probe. The VitaSDK `ffmpeg` package has no MPEG-2
 # decoder, which is why this script exists.
 #   tools/dvdbench/build_ffmpeg.sh        -> build/dvdbench/ffmpeg/{include,lib}
 set -e
@@ -27,7 +28,7 @@ cd "$out/obj"
     --disable-iconv --disable-zlib --disable-bzlib --disable-lzma \
     --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
     --enable-decoder=mpeg2video,ac3 --enable-parser=mpegvideo,ac3 \
-    --enable-demuxer=mpegps --enable-protocol=file \
+    --enable-demuxer=mpegps,mpegvideo --enable-protocol=file \
     --extra-cflags="-O3 -mfpu=neon -mfloat-abi=hard -ffast-math -Wno-incompatible-pointer-types" \
     > configure.log
 make -j8 > make.log 2>&1

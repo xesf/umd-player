@@ -30,7 +30,7 @@ int _newlib_heap_size_user = 192 * 1024 * 1024;
 
 #define DIR_PATH    "ux0:data/dvdbench"
 #define MAX_SECONDS 30          /* video read per file */
-#define MAX_PACKETS 8192
+#define MAX_PACKETS 32768     /* a DVD PES packet is about 2 KB */
 #define BUDGET_US   33367       /* one frame at 29.97 */
 
 /* ---- screen and log ---- */
@@ -77,6 +77,22 @@ static void say(const char *fmt, ...)
     }
     snprintf(lines[nlines++], COLS + 1, "%s", buf);
     draw();
+}
+
+/* FFmpeg's own errors, so a failure on the Vita says why. */
+static void ff_log(void *avcl, int level, const char *fmt, va_list ap)
+{
+    char buf[256];
+    size_t n;
+
+    (void)avcl;
+    if (level > AV_LOG_ERROR)
+        return;
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    n = strlen(buf);
+    if (n && buf[n - 1] == '\n')
+        buf[n - 1] = 0;
+    say("  ffmpeg: %s", buf);
 }
 
 static int screen_init(void)
@@ -331,6 +347,7 @@ int main(void)
     screen_init();
     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
     results_file = fopen(DIR_PATH "/results.txt", "w");
+    av_log_set_callback(ff_log);
     say("dvdbench: FFmpeg %s, MPEG-2 and AC-3 in software", av_version_info());
     say("Packets are in memory; times are decoding only.");
 
