@@ -4,7 +4,7 @@ CFLAGS ?= -std=c99 -O2 -g -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L -D_
 CORE = ../src/core
 BIN = ../build/host
 
-TOOLS = $(BIN)/umdinfo $(BIN)/umddemux $(BIN)/at3pdec $(BIN)/pngdec $(BIN)/playtest $(BIN)/imgcmp $(BIN)/menutest $(BIN)/h264dectest $(BIN)/dvdinfo $(BIN)/mpeg2dectest
+TOOLS = $(BIN)/umdinfo $(BIN)/umddemux $(BIN)/at3pdec $(BIN)/pngdec $(BIN)/playtest $(BIN)/imgcmp $(BIN)/menutest $(BIN)/h264dectest $(BIN)/dvdinfo $(BIN)/mpeg2dectest $(BIN)/ac3dectest
 AT3P = $(wildcard $(CORE)/atrac3p/*.c)
 # The FFmpeg-derived files keep upstream's style; silence the warnings it triggers.
 AT3P_CFLAGS = -Wno-pointer-sign -Wno-unused-parameter -Wno-sign-compare -Wno-shift-op-parentheses -Wno-parentheses
@@ -21,6 +21,9 @@ $(BIN)/dvdinfo: dvdinfo.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(COR
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
 $(BIN)/mpeg2dectest: mpeg2dectest.c $(CORE)/mpeg2dec.c $(CORE)/mpeg_ps.c $(CORE)/mpeg2dec.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lm
+
+$(BIN)/ac3dectest: ac3dectest.c $(CORE)/ac3dec.c $(CORE)/ac3dec.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lm
 
 $(BIN)/at3pdec: at3pdec.c $(AT3P) $(wildcard $(CORE)/atrac3p/*.h) | $(BIN)

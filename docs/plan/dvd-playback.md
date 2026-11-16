@@ -113,7 +113,17 @@ Write `src/core/mpeg2dec.c` in C99, with slice threading from the start (Phase 0
 
 Check: on the host, every frame matches FFmpeg within the IDCT tolerance of IEEE 1180 on 60 seconds of each Phase 1 DVD. On the Vita, the decoder reaches the speed the Phase 0 decision asked for.
 
-### Phase 3: DVD audio
+### Phase 3: DVD audio (AC-3 done)
+
+Status: `src/core/ac3dec.c` decodes AC-3: every channel mode, LFE, coupling, rematrixing, block switching, delta bit allocation, dynamic range control (off by default), and a Lo/Ro stereo downmix with the stream's mix levels. `tools/ac3dectest` compares it with FFmpeg (verified, 2026-11-16):
+
+- The bitstream parse and the bit allocation match FFmpeg's exactly: the same bit position and the same allocated bits at every block that was checked.
+- With dither off in both decoders, the output matches FFmpeg's within float precision: block medians of 80 to 99 dB on *Mad Max* (5.1, 448 kbit/s) and *Star Wars* (2.0, 192 kbit/s).
+- With dither on, the total SNR is 43 to 45 dB, because the two decoders draw different random numbers for the zero-bit mantissas. The stereo downmix compares the same way (42 dB, equal levels).
+- One block per stream differs a lot, and it is an FFmpeg bug: FFmpeg starts with `downmixed = 1`, so at the first block that mixes long and short transforms it "upmixes" delay samples that were never downmixed. Our output is correct there.
+
+Speed: about 73 times real time on one Intel Mac core for 5.1 audio, about 2.5 times slower than FFmpeg. On the Vita, FFmpeg's AC-3 takes 9% of one core at 333 MHz, so ours should take about 20 to 25%. LPCM, MPEG-1 Layer II, and DTS are not written yet.
+
 
 Write an AC-3 decoder (`src/core/ac3.c`), and LPCM and MPEG-1 Layer II decoders. DTS is out of scope for version 1: most DVDs with DTS also carry an AC-3 track (guess, check on the Phase 1 DVDs). Downmix 5.1 to stereo.
 
