@@ -212,6 +212,7 @@ struct dvdplay {
     dvdplay_stats stats;
     /* subtitles: reader -> main */
     int sub_index;              /* logical stream, -1 for off */
+    int forced_index;           /* with subtitles off: a forced stream (extension 9), shown all the same */
     sub_unit *sub_head, *sub_tail;
     int sub_count;
     dvd_spu sub;                /* the picture of the last unit, rgba NULL for none */
@@ -249,6 +250,7 @@ struct dvdplay {
 };
 
 static int nav_next(dvdplay *p);
+static void pick_forced(dvdplay *p);
 
 static void toast(dvdplay *p, icon_id icon, const char *fmt, ...)
 {
@@ -566,7 +568,8 @@ static void reader_main(void *user)
             uint64_t target = p->target;
             audio_id = p->audio_index >= 0 ? p->t->audio_id[p->audio_index] : -1;
             sub_id = p->nav && p->np.domain != NAV_VTST ? p->menu_sub
-                   : p->sub_index >= 0 ? p->t->subp_id[p->sub_index] : -1;
+                   : p->sub_index >= 0 ? p->t->subp_id[p->sub_index]
+                   : p->forced_index >= 0 ? p->t->subp_id[p->forced_index] : -1;
             rs->slen = rs->ssize = 0;
             memset(&rs->lpcm, 0, sizeof rs->lpcm);
             clear_queues(p);
@@ -1435,6 +1438,7 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     if (opt->subtitle >= -1)
         p->sub_index = opt->subtitle >= 0 && opt->subtitle < p->vts->nsubp && p->t->subp_id[opt->subtitle] >= 0 ? opt->subtitle : -1;
     p->has_audio = p->audio_index >= 0;
+    pick_forced(p);
     p->pcm = calloc(PCM_FRAMES * 2, sizeof *p->pcm);
     p->ui.w = UI_W;
     p->ui.h = UI_H;
@@ -1575,6 +1579,19 @@ static int build_playlist(dvdplay *p)
 
 static int playable_audio(const dvdplay *p, int i);
 
+/* With subtitles off, a forced subtitle stream (extension 9: the lines in another language
+   that are part of the film, such as Star Wars' cantina scene) still shows: the one in the
+   audio's language, else the first. Its units are ordinary ones; the stream is what is forced. */
+static void pick_forced(dvdplay *p)
+{
+    const char *lang = p->audio_index >= 0 ? p->vts->audio[p->audio_index].lang : "";
+    p->forced_index = -1;
+    for (int i = 0; i < p->vts->nsubp && i < DVD_MAX_SUBP; i++)
+        if (p->t->subp_id[i] >= 0 && p->vts->subp[i].ext == 9 &&
+            (p->forced_index < 0 || (lang[0] && strncmp(p->vts->subp[i].lang, lang, 2) == 0)))
+            p->forced_index = i;
+}
+
 /* Plays what the navigation machine gives next. Returns 0 when the disc stopped. */
 static int nav_next(dvdplay *p)
 {
@@ -1603,6 +1620,7 @@ static int nav_next(dvdplay *p)
     p->has_audio = p->audio_open && p->audio_index >= 0;
     p->sub_index = np->domain == NAV_VTST && np->subp_shown && np->subp >= 0 && np->subp_id[np->subp] >= 0 ? np->subp : -1;
     p->menu_sub = np->subp >= 0 && np->subp_id[np->subp] >= 0 ? np->subp_id[np->subp] : np->subp_id[0] >= 0 ? np->subp_id[0] : 0x20;
+    pick_forced(p);
     p->hli_on = 0;
     p->holding = 0;
     p->skip = 0;
