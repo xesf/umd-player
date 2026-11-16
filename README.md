@@ -20,13 +20,14 @@ The screenshots use placeholder discs. With your discs, the library shows each d
 - **Fast seeking**: hold left or right to rewind or fast-forward, jump by chapter, or drag along the time bar on the touch screen.
 - **Remembers** where you stopped each disc and its settings.
 - **Info sheets** (off by default): a UMD Archive Collective info sheet for each disc, with its title, languages, aspect ratio, size and checksums, in a `metadata` folder beside the images.
+- **DVD-Video too** (decrypted DVD images, `.iso` with ISO 9660 or UDF): MPEG-2 video, AC-3, DTS, LPCM and MPEG audio, subtitles, chapters, angles, and with "Start with: Disc" the DVD's own menus. A picture from the film is its cover in the library. The app does not decrypt DVDs: rip them with a tool you have the right to use.
 - **Battery-aware**: the screen stays on during a movie, and the CPU runs at 333 MHz while it plays.
 
 ## Install
 
 1. Install `umdplayer-v<version>.vpk` from the [releases](https://github.com/xesf/umd-player/releases) with VitaShell.
 2. Turn on "Enable unsafe homebrew" in the HENkaku settings (Adrenaline needs it too).
-3. Copy UMD Video disc images to `ux0:umd/` or `ux0:pspemu/ISO/VIDEO/`.
+3. Copy UMD Video disc images (and DVD images, if you like) to `ux0:umd/` or `ux0:pspemu/ISO/VIDEO/`.
 
 The [manual](docs/manual.md) covers every screen and control; the app's LiveArea has a Manual button with a short version.
 
@@ -67,6 +68,11 @@ make -C tools                                          # host tools in build/hos
 ./tools/check_corpus.sh umd                            # check every disc in a folder
 ./tools/image_check.sh                                 # check the CSO and ZSO readers
 ./build/host/h264dectest video.264 -c ref.yuv          # check the H.264 decoder against a reference
+./build/host/dvdinfo dvd/movie.iso -v                  # a DVD's titles, chapters and streams; checks every cell
+./build/host/dvdnavtest dvd/movie.iso b1               # trace a DVD's menus, pressing button 1
+./build/host/dvdplaytest dvd/movie.iso 30              # play a DVD title without a screen, with timing
+./build/host/mpeg2dectest video.vob -c ref.yuv         # MPEG-2, AC-3 and DTS decoders against FFmpeg
+./build/host/ac3dectest audio.ac3 -c ref.f32           #   (also dtsdectest; spudump for DVD subtitles)
 ```
 
 GitHub Actions builds the host tools and the VPK on every push and runs the checks that need no disc. A `v*` tag publishes a release with the VPK and sends it to [VitaDB](https://vitadb.rinnegatamante.eu), using the `VITA_SECRET` repository secret. It also builds the desktop players, and a tag attaches the Linux and Windows packages to the release.
@@ -88,6 +94,7 @@ For testing without a screen or a keyboard: `UMD_SNAPSHOT=frame.ppm` makes the W
 - [Manual](docs/manual.md): installing, adding movies, all controls, with screenshots
 - [UMD Player on computers](docs/desktop.md): Windows, Linux, Steam Deck and macOS
 - [Changelog](CHANGELOG.md)
+- [DVD playback](docs/plan/dvd-playback.md): how DVD support was built and measured, and what it does not do yet
 - [UMD Video format reference](docs/formats/umd-video.md) and [compressed images](docs/formats/compressed-iso.md)
 - [UMD Video menus](docs/research/umd-menus.md): the RCO format, the script bytecode and the player interface
 - [H.264 decoder](docs/h264-decoder.md): the software decoder the Mac app uses
