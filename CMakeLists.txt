@@ -60,6 +60,7 @@ add_executable(umdplayer
   src/core/dvd_ifo.c
   src/core/dvd_spu.c
   src/core/dvd_lpcm.c
+  src/core/mp2dec.c
   src/core/mpeg2dec.c
   src/core/ac3dec.c
   src/app/sfx.c
