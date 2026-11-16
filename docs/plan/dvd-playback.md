@@ -172,7 +172,9 @@ Status: with "Start with: Disc", a DVD plays through its own menus.
 - `dvdplay.c` plays each program chain the machine picks: it reads until a cell with a still time or a command, holds stills, asks the machine what follows, and runs a button's command on ×. ○ calls the disc's menu from a film and resumes from a menu.
 - Seeks now find their VOBU by a binary search on the navigation packs' start times, so they land on the target within a VOBU (before: up to several seconds off, from the sector proportion).
 
-Not done: other angles than the first (Star Wars shows its opening text in one language), parental management and user-operation prohibitions (ignored), random and shuffle playback (played in order), and button groups for 4:3 displays (group 1 is used).
+Since: angle blocks play the angle in SPRM3 (Star Wars picks its opening text's language that way); of several button groups, the one for a 16:9 screen is used (the group types are flags: 1 for 16:9, 2 letterbox, 4 pan and scan); with subtitles off, a forced subtitle stream (extension 9) still shows, in the audio's language (Star Wars' cantina scene, about 2876 s into the title).
+
+Not done: parental management and user-operation prohibitions (ignored), and random and shuffle playback (played in order).
 
 ### Phase 6 (original plan text)
 
