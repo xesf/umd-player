@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "font8x8.h"
+#include "mpeg2dec.h"
 
 int _newlib_heap_size_user = 192 * 1024 * 1024;
 const SceSize sceUserMainThreadStackSize = 1024 * 1024;   /* read by vita-elf-create */
@@ -292,6 +293,119 @@ static void run_video(const track *v, int mhz, int threads, int type, int pin)
         (long long)(r.worst_us / 1000), r.late);
 }
 
+/* ---- our decoder (src/core/mpeg2dec.c), with a pool of pinned worker threads ---- */
+
+typedef struct {
+    pthread_mutex_t m;
+    pthread_cond_t go, done;
+    int n, gen, left, count;
+    mpeg2dec_job job;
+    void *arg;
+} pool;
+static pool P;
+static int pool_threads;
+static int pool_worker_ids[3];
+
+static void *pool_worker(void *p)
+{
+    int k = *(int *)p, seen = 0;
+    for (;;) {
+        pthread_mutex_lock(&P.m);
+        while (P.gen == seen)
+            pthread_cond_wait(&P.go, &P.m);
+        seen = P.gen;
+        int run = k < P.count;
+        pthread_mutex_unlock(&P.m);
+        if (run)
+            P.job(P.arg, k);
+        pthread_mutex_lock(&P.m);
+        if (--P.left == 0)
+            pthread_cond_signal(&P.done);
+        pthread_mutex_unlock(&P.m);
+    }
+    return NULL;
+}
+
+static void pool_exec(void *user, mpeg2dec_job job, void *arg, int count)
+{
+    (void)user;
+    pthread_mutex_lock(&P.m);
+    P.job = job;
+    P.arg = arg;
+    P.count = count;
+    P.left = pool_threads - 1;   /* every worker wakes and reports, busy or not */
+    P.gen++;
+    pthread_cond_broadcast(&P.go);
+    pthread_mutex_unlock(&P.m);
+    job(arg, 0);
+    pthread_mutex_lock(&P.m);
+    while (P.left > 0)
+        pthread_cond_wait(&P.done, &P.m);
+    pthread_mutex_unlock(&P.m);
+}
+
+/* Workers go to cores 1 and 2 (the wrapper pins them); the main thread is on core 0. */
+static void pool_start(void)
+{
+    pthread_t t;
+    if (pool_threads)
+        return;
+    pthread_mutex_init(&P.m, NULL);
+    pthread_cond_init(&P.go, NULL);
+    pthread_cond_init(&P.done, NULL);
+    P.n = 3;
+    pin_on = 1;
+    pin_next = 0;
+    for (int k = 1; k < 3; k++) {
+        pool_worker_ids[k] = k;
+        pthread_create(&t, NULL, pool_worker, &pool_worker_ids[k]);
+    }
+    pool_threads = 3;
+}
+
+static void run_ours(const track *v, int mhz, int threads)
+{
+    mpeg2dec *d = mpeg2dec_open();
+    mpeg2dec_frame fr;
+    result r;
+    uint64_t start, last;
+
+    memset(&r, 0, sizeof r);
+    if (!d) {
+        say("  mpeg2dec: cannot open");
+        return;
+    }
+    if (threads > 1) {
+        pool_start();
+        mpeg2dec_set_threads(d, pool_exec, NULL, threads);
+    }
+    scePowerSetArmClockFrequency(mhz);
+    start = last = sceKernelGetProcessTimeWide();
+    for (int i = 0; i <= v->n; i++) {
+        if (i < v->n)
+            mpeg2dec_feed(d, v->pkt[i]->data, (uint32_t)v->pkt[i]->size, MPEG2_NO_PTS);
+        else
+            mpeg2dec_flush(d);
+        while (mpeg2dec_output(d, &fr)) {
+            uint64_t now = sceKernelGetProcessTimeWide();
+            int64_t gap = (int64_t)(now - last);
+            if (r.frames > 0) {
+                if (gap > r.worst_us)
+                    r.worst_us = gap;
+                if (gap > BUDGET_US)
+                    r.late++;
+            }
+            last = now;
+            r.frames++;
+        }
+    }
+    r.us = (double)(sceKernelGetProcessTimeWide() - start);
+    mpeg2dec_close(d);
+    double fps = r.frames / (r.us / 1e6);
+    say("  %d MHz ours     x%d: %6.1f fps  %3.0f%% of 29.97  worst %2lld ms  late %d",
+        mhz, threads, fps, 2997.0 / fps, (long long)(r.worst_us / 1000), r.late);
+}
+
 static void run_audio(const track *a, int mhz)
 {
     result r;
@@ -322,16 +436,13 @@ static void bench(const char *name)
         v.par->field_order == AV_FIELD_UNKNOWN ? "field order unknown" : "interlaced",
         v.seconds, v.n, v.bytes * 8 / v.seconds / 1000);
 
-    run_video(&v, 444, 1, 0, 1);
-    run_video(&v, 444, 2, FF_THREAD_SLICE, 1);
-    run_video(&v, 444, 3, FF_THREAD_SLICE, 1);
-    run_video(&v, 444, 3, FF_THREAD_SLICE, 0);
-    run_video(&v, 444, 2, FF_THREAD_FRAME, 1);
-    run_video(&v, 444, 3, FF_THREAD_FRAME, 1);
+    /* FFmpeg as the reference, then our decoder. */
     run_video(&v, 333, 1, 0, 1);
     run_video(&v, 333, 3, FF_THREAD_SLICE, 1);
-    run_video(&v, 333, 3, FF_THREAD_FRAME, 1);
-    run_audio(&a, 444);
+    run_ours(&v, 333, 1);
+    run_ours(&v, 333, 2);
+    run_ours(&v, 333, 3);
+    run_ours(&v, 444, 3);
     run_audio(&a, 333);
 done:
     track_free(&v);

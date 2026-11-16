@@ -74,17 +74,32 @@ Run on a Vita, with the worst-case sample at 8.8 Mbit/s of video, field coded (v
 - Frame threading gives nothing: FFmpeg's MPEG-2 decoder supports slice threads only, so those runs match the 1-thread speed.
 - Pinning the worker threads to cores makes no difference (131.2 fps with and without).
 - AC-3 5.1 at 448 kbit/s takes 6.3% of one core at 444 MHz and 8.4% at 333 MHz.
-- This run's `film.vob` read only the dark opening of the film (0.6 Mbit/s of video, 510 fps with 3 threads), so it measured nothing. `make_samples.sh` now skips the opening. A run with the new samples, and with real DVD VOBs, is still useful but cannot change the decision.
+- The first run's `film.vob` read only the dark opening of the film (0.6 Mbit/s of video), so it measured nothing. `make_samples.sh` now skips the opening. A second run with the new `film.vob` (6.5 Mbit/s of video, progressive) gave 53.6 fps on 1 thread and 118.9 fps on 3 slice threads at 333 MHz. The worst case gave the same numbers as the first run, within 2%.
 
 Decision: **Go**, at 333 MHz. FFmpeg reaches 100 fps on 3 cores at 333 MHz on the worst case, so our own decoder can be about 3 times slower than FFmpeg and still keep up. A single core is not enough at 333 MHz (36.7 fps, with no room for the rest of the player), so our decoder must split each picture across cores by slices from the start. DVD MPEG-2 has one slice per row of macroblocks, so this is a natural split. `dvd2umd` stays a later option for PSP users and for saving space.
 
-### Phase 1: DVD reading
+### Phase 1: DVD reading (done for ISO 9660 images)
 
 Write `udf.c` and `dvd_ifo.c`, and a host tool `dvdinfo` that prints titles, chapters, and tracks.
 
+Status: `src/core/dvd_ifo.c` reads titles, chapters, cells (first angle only), audio and subtitle attributes, the stream IDs of each title, and the subtitle palette. `dvdinfo -v` checks every cell against its navigation packs: the first sector must be a navigation pack, and the time from the first VOBU's start to the last VOBU's end must match the cell time in the IFO within one frame. On *Mad Max* (PAL, 16 titles) all 46 cells match. On *Star Wars Episode IV* (PAL, 14 titles, a 5-angle main title) all 124 cells match (verified). Both discs have an ISO 9660 file system next to UDF, so `udf.c` is not written yet; it is needed only for UDF-only images.
+
 Check: on 5 DVDs (NTSC film, NTSC video, PAL film, several audio languages, forced subtitles), `dvdinfo` gives the same titles, durations, chapters, and languages as `ffprobe` and a DVD player.
 
-### Phase 2: MPEG-2 decoder
+### Phase 2: MPEG-2 decoder (in progress)
+
+Status: `src/core/mpeg2dec.c` decodes Main profile at Main level: frame and field pictures, frame, field, 16x8 and dual-prime motion, field DCT, both coefficient tables, both scans, and slice threading through a job callback (the core keeps no threads). `tools/mpeg2dectest` compares it with FFmpeg's decoder (verified):
+
+| Stream | Frames | Lowest PSNR | Largest difference |
+|---|---|---|---|
+| `film.vob` (progressive, 6.4 Mbit/s) | 2697 | 66.6 dB | 2 |
+| `interlaced.vob` (field DCT and field motion, 8.8 Mbit/s) | 2697 | 66.1 dB | 2 |
+| *Mad Max*, 2 minutes of the main title | 2416 | 68.5 dB average | 2, except the last frame, which the clip cuts off |
+| *Star Wars*, 2 minutes of the main title | 2285 | 69.5 dB average | the same |
+
+The small differences come from the IDCT: the standard allows any IDCT within the IEEE 1180 limits, and FFmpeg uses a different one. Both films use frame pictures only, so field pictures and dual prime are not tested on real data yet. They need an interlaced DVD (a TV series or a concert).
+
+On the Mac (one Intel core), the decoder runs at 466 fps on `interlaced.vob` with 1 thread, 815 fps with 2, and 1052 fps with 3. FFmpeg runs at 825 fps on 1 thread there, but it uses hand-written x86 SIMD code. The Vita numbers decide whether more work is needed: `dvdbench` now runs our decoder next to FFmpeg's.
 
 Write `src/core/mpeg2dec.c` in C99, with slice threading from the start (Phase 0 showed that one core at 333 MHz is not enough), and NEON intrinsics for the IDCT and motion compensation if the speed needs them (intrinsics are compiler built-ins, not a library). It covers MPEG-2 Main profile at Main level: frame and field pictures, field and frame prediction, dual prime, and the `repeat_first_field` and `top_field_first` flags.
 

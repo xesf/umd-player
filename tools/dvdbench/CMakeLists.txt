@@ -1,4 +1,5 @@
-# dvdbench: measures software MPEG-2 and AC-3 decoding on the Vita. A test app only; it is
+# dvdbench: measures software MPEG-2 and AC-3 decoding on the Vita: FFmpeg's decoders as the
+# reference, and our own MPEG-2 decoder (src/core/mpeg2dec.c). A test app only; it is
 # not part of the player and is never shipped.
 #   tools/dvdbench/build_ffmpeg.sh
 #   cmake -S tools/dvdbench -B build/dvdbench/app && cmake --build build/dvdbench/app
@@ -19,7 +20,7 @@ set(FF ${TOP}/build/dvdbench/ffmpeg)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -mcpu=cortex-a9 -mfpu=neon -Wall")
 
-add_executable(dvdbench dvdbench.c ${TOP}/src/core/font8x8.c)
+add_executable(dvdbench dvdbench.c ${TOP}/src/core/font8x8.c ${TOP}/src/core/mpeg2dec.c)
 target_include_directories(dvdbench PRIVATE ${FF}/include ${TOP}/src/core)
 target_link_libraries(dvdbench
   ${FF}/lib/libavformat.a
