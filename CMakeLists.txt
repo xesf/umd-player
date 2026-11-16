@@ -78,6 +78,7 @@ add_executable(umdplayer
   src/app/resume.c
   src/core/disc_image.c
   src/core/iso9660.c
+  src/core/udf.c
   src/core/umdv.c
   src/core/mpeg_ps.c
   src/core/demux.c

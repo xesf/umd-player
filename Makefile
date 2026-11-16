@@ -27,7 +27,7 @@ CFLAGS ?= -std=c99 -O2 -g -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L -D_
 AT3P_CFLAGS = -Wno-pointer-sign -Wno-unused-parameter -Wno-sign-compare -Wno-parentheses
 BUILD = build/$(PLATFORM)
 
-CORE = src/core/disc_image.c src/core/iso9660.c src/core/umdv.c src/core/mpeg_ps.c src/core/demux.c src/core/h264.c \
+CORE = src/core/disc_image.c src/core/iso9660.c src/core/udf.c src/core/umdv.c src/core/mpeg_ps.c src/core/demux.c src/core/h264.c \
        src/core/vtiming.c src/core/deint.c src/core/png.c src/core/canvas.c src/core/font8x8.c src/core/cropdetect.c src/core/sfo.c src/core/icons.c \
        src/core/rco.c src/core/vag.c src/core/vsmx.c src/core/jpeg.c src/core/yuv.c src/core/hash.c \
        src/core/h264dec.c src/core/h264dec_slice.c src/core/h264dec_recon.c src/core/h264dec_deblock.c src/core/h264_cabac_tables.c \

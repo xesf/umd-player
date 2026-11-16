@@ -12,13 +12,13 @@ AT3P_CFLAGS = -Wno-pointer-sign -Wno-unused-parameter -Wno-sign-compare -Wno-shi
 
 all: $(TOOLS)
 
-$(BIN)/umdinfo: umdinfo.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/sfo.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c | $(BIN)
+$(BIN)/umdinfo: umdinfo.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/sfo.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $^
 
-$(BIN)/umddemux: umddemux.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c $(CORE)/demux.c $(CORE)/h264.c $(CORE)/vtiming.c | $(BIN)
+$(BIN)/umddemux: umddemux.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c $(CORE)/demux.c $(CORE)/h264.c $(CORE)/vtiming.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $^
 
-$(BIN)/dvdinfo: dvdinfo.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/dvd_ifo.c $(CORE)/dvd_ifo.h | $(BIN)
+$(BIN)/dvdinfo: dvdinfo.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/dvd_ifo.c $(CORE)/dvd_ifo.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
 $(BIN)/mpeg2dectest: mpeg2dectest.c $(CORE)/mpeg2dec.c $(CORE)/mpeg_ps.c $(CORE)/mpeg2dec.h | $(BIN)
@@ -30,14 +30,14 @@ $(BIN)/ac3dectest: ac3dectest.c $(CORE)/ac3dec.c $(CORE)/ac3dec.h | $(BIN)
 $(BIN)/dtsdectest: dtsdectest.c $(DCA) $(wildcard $(CORE)/dca/*.h) | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lm
 
-$(BIN)/spudump: spudump.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/dvd_ifo.c $(CORE)/dvd_spu.c $(CORE)/mpeg_ps.c $(CORE)/dvd_spu.h | $(BIN)
+$(BIN)/spudump: spudump.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/dvd_ifo.c $(CORE)/dvd_spu.c $(CORE)/mpeg_ps.c $(CORE)/dvd_spu.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
 $(BIN)/at3pdec: at3pdec.c $(AT3P) $(wildcard $(CORE)/atrac3p/*.h) | $(BIN)
 	$(CC) $(CFLAGS) $(AT3P_CFLAGS) -o $@ at3pdec.c $(AT3P) -lm
 
 MENU_SRC = menutest.c host_source.c ../src/app/menu.c $(CORE)/rco.c $(CORE)/vag.c $(CORE)/vsmx.c $(CORE)/png.c $(CORE)/canvas.c \
-           $(CORE)/font8x8.c $(CORE)/iso9660.c $(CORE)/umdv.c $(CORE)/disc_image.c $(CORE)/jpeg.c
+           $(CORE)/font8x8.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/umdv.c $(CORE)/disc_image.c $(CORE)/jpeg.c
 $(BIN)/menutest: $(MENU_SRC) ../src/app/menu.h $(CORE)/rco.h $(CORE)/vsmx.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(MENU_SRC) -lm
 
@@ -51,7 +51,7 @@ $(BIN)/imgcmp: imgcmp.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c | $(BIN
 $(BIN)/pngdec: pngdec.c $(CORE)/png.c $(CORE)/jpeg.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 
-PLAYER_CORE = $(CORE)/disc_image.c $(CORE)/iso9660.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c $(CORE)/demux.c $(CORE)/h264.c $(CORE)/vtiming.c \
+PLAYER_CORE = $(CORE)/disc_image.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c $(CORE)/demux.c $(CORE)/h264.c $(CORE)/vtiming.c \
               $(CORE)/png.c $(CORE)/canvas.c $(CORE)/font8x8.c $(CORE)/cropdetect.c $(CORE)/sfo.c $(CORE)/icons.c \
               $(CORE)/rco.c $(CORE)/vag.c $(CORE)/vsmx.c $(CORE)/jpeg.c $(CORE)/yuv.c $(CORE)/hash.c $(H264DEC) \
               $(CORE)/dvd_ifo.c $(CORE)/dvd_spu.c $(CORE)/dvd_lpcm.c $(CORE)/mp2dec.c $(CORE)/mpeg2dec.c $(CORE)/ac3dec.c $(DCA)
@@ -61,7 +61,7 @@ $(BIN)/playtest: playtest.c ../src/app/main.c ../src/app/library.c ../src/app/ba
 	    ../src/platform/null/null_platform.c $(PLAYER_CORE) $(AT3P) -lm -lpthread
 
 DVDPLAY_SRC = dvdplaytest.c ../src/app/dvdplay.c ../src/app/osd.c ../src/app/screen.c ../src/app/resume.c ../src/app/settings.c \
-              ../src/platform/null/null_platform.c $(CORE)/disc_image.c $(CORE)/iso9660.c $(CORE)/dvd_ifo.c $(CORE)/dvd_spu.c $(CORE)/dvd_lpcm.c $(CORE)/mp2dec.c $(CORE)/mpeg_ps.c \
+              ../src/platform/null/null_platform.c $(CORE)/disc_image.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/dvd_ifo.c $(CORE)/dvd_spu.c $(CORE)/dvd_lpcm.c $(CORE)/mp2dec.c $(CORE)/mpeg_ps.c \
               $(CORE)/mpeg2dec.c $(CORE)/ac3dec.c $(DCA) $(CORE)/canvas.c $(CORE)/font8x8.c $(CORE)/icons.c $(CORE)/png.c $(CORE)/cropdetect.c
 $(BIN)/dvdplaytest: $(DVDPLAY_SRC) $(wildcard ../src/app/*.h ../src/core/*.h) | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(DVDPLAY_SRC) -lm -lpthread

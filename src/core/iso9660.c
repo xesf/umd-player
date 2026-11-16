@@ -49,7 +49,7 @@ int iso_open(iso_volume *v, const umd_source *src)
     if (read_sector(v, PVD_LBA, v->sector) < 0)
         return -1;
     if (p[0] != 1 || memcmp(&p[1], "CD001", 5) != 0)
-        return -2;
+        return udf_mount(v) == 0 ? 0 : -2;
     memcpy(v->volume_id, &p[40], 32);
     for (i = 31; i >= 0 && v->volume_id[i] == ' '; i--)
         v->volume_id[i] = 0;
@@ -108,7 +108,8 @@ int iso_find(iso_volume *v, const char *path, iso_entry *out)
         const char *end = path;
         while (*end && *end != '/')
             end++;
-        if (!cur.is_dir || find_in_dir(v, &cur, path, (size_t)(end - path), &cur) < 0)
+        if (!cur.is_dir || (v->udf ? udf_find_in_dir(v, &cur, path, (size_t)(end - path), &cur)
+                                   : find_in_dir(v, &cur, path, (size_t)(end - path), &cur)) < 0)
             return -1;
         path = end;
         while (*path == '/')
@@ -167,7 +168,7 @@ int iso_walk(iso_volume *v, const char *dir_path, iso_walk_fn fn, void *user)
     iso_entry dir;
     size_t len;
 
-    if (iso_find(v, dir_path, &dir) < 0 || !dir.is_dir)
+    if (v->udf || iso_find(v, dir_path, &dir) < 0 || !dir.is_dir)
         return -1;
     while (*dir_path == '/')
         dir_path++;
