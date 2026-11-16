@@ -179,6 +179,12 @@ int plat_video_frame(plat_video *v, plat_frame **frame, uint64_t *pts)
 }
 
 void plat_frame_release(plat_frame *f) { (void)f; }
+
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
+{
+    (void)plane; (void)stride; (void)width; (void)height;
+    return &frame_obj;
+}
 void plat_video_flush(plat_video *v) { v->out_count = 0; v->fields = 0; }
 void plat_video_drain(plat_video *v) { (void)v; }
 void plat_video_close(plat_video *v) { (void)v; }

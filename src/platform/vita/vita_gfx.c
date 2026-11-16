@@ -434,7 +434,21 @@ static void draw_sprites(const plat_sprite *list, int count, int slot)
     }
 }
 
+static int present(const uint8_t *image, int image_w, int image_h, int pic_x, int pic_y, int yuv,
+                   const plat_present_info *info);
+
 int vita_gfx_present(const uint8_t *image, int image_w, int image_h, int pic_x, int pic_y, const plat_present_info *info)
+{
+    return present(image, image_w, image_h, pic_x, pic_y, 0, info);
+}
+
+int vita_gfx_present_yuv(const uint8_t *planes, int tex_w, int height, const plat_present_info *info)
+{
+    return present(planes, tex_w, height, 0, 0, 1, info);
+}
+
+static int present(const uint8_t *image, int image_w, int image_h, int pic_x, int pic_y, int yuv,
+                   const plat_present_info *info)
 {
     SceGxmTexture tex;
     SceDisplayFrameBuf fb;
@@ -457,8 +471,8 @@ int vita_gfx_present(const uint8_t *image, int image_w, int image_h, int pic_x, 
     frame_no++;
     if (info->ui_sprites)
         draw_sprites(info->ui_sprites, info->ui_sprites_below, 0);
-    if (image && sceGxmTextureInitLinear(&tex, image, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, (unsigned)image_w,
-                                         (unsigned)image_h, 0) == 0) {
+    if (image && sceGxmTextureInitLinear(&tex, image, yuv ? SCE_GXM_TEXTURE_FORMAT_YUV420P3_CSC0 : SCE_GXM_TEXTURE_FORMAT_A8B8G8R8,
+                                         (unsigned)image_w, (unsigned)image_h, 0) == 0) {
         sceGxmTextureSetMinFilter(&tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
         sceGxmTextureSetMagFilter(&tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
         quad(&vertices[0], info->dst, (float)(pic_x + info->src_x) / image_w, (float)(pic_y + info->src_y) / image_h,

@@ -51,8 +51,10 @@ int sceAvcdecDecodeFlush(const SceAvcdecCtrl *decoder);
 int sceAvcdecDecodeStop(const SceAvcdecCtrl *decoder, SceAvcdecArrayPicture *array_picture);
 
 struct plat_frame {
-    uint8_t *pixels;          /* the framebuffer */
+    uint8_t *pixels;          /* the framebuffer, or the Y plane of a YUV frame */
     int app_ref, display_ref; /* free when both are 0 */
+    int yuv;                  /* a picture from the app (plat_frame_from_yuv): 3 planes */
+    int width, height, tex_w; /* YUV frames: picture size and the texture's line length */
 };
 
 struct plat_video {
@@ -102,6 +104,17 @@ static int gxm_init(void *pool_base, SceSize pool_size)
     gfx_ready = vita_gfx_init() == 0;
     return 1;
 }
+/* YUV frames for pictures the app decodes itself (DVD video): Y, then Cb, then Cr, each plane
+   right after the other, the layout of SCE_GXM_TEXTURE_FORMAT_YUV420P3. The GPU converts them
+   to RGB as it draws. Made on first use. */
+#define YUV_POOL  8
+#define YUV_MAX_W 720
+#define YUV_MAX_H 576
+#define YUV_BYTES ALIGN(YUV_MAX_W * YUV_MAX_H * 3 / 2, 4096)
+static plat_frame yuv_pool[YUV_POOL];
+static SceUID yuv_uid = -1;
+static int yuv_failed;
+
 static plat_frame *displayed;
 static int decode_errors;
 static uint32_t outputs;
@@ -406,6 +419,52 @@ int plat_video_frame(plat_video *v, plat_frame **frame, uint64_t *pts)
     return 1;
 }
 
+static int yuv_pool_init(void)
+{
+    uint8_t *base;
+    if (yuv_uid >= 0)
+        return 0;
+    if (yuv_failed || !gfx_ready)
+        return -1;
+    base = alloc_block("yuv", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, YUV_POOL * YUV_BYTES, FB_ALIGN, &yuv_uid);
+    if (!base || sceGxmMapMemory(base, ALIGN(YUV_POOL * YUV_BYTES, FB_ALIGN), SCE_GXM_MEMORY_ATTRIB_READ) < 0) {
+        plat_log("yuv frames: no video memory\n");
+        yuv_failed = 1;
+        return -1;
+    }
+    for (int i = 0; i < YUV_POOL; i++) {
+        yuv_pool[i].pixels = base + i * YUV_BYTES;
+        yuv_pool[i].yuv = 1;
+    }
+    return 0;
+}
+
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
+{
+    plat_frame *f = NULL;
+    int tw = ALIGN(width, 16);
+
+    if (width > YUV_MAX_W || height > YUV_MAX_H || (height & 1) || yuv_pool_init() < 0)
+        return NULL;
+    for (int i = 0; i < YUV_POOL && !f; i++)
+        if (!yuv_pool[i].app_ref && !yuv_pool[i].display_ref)
+            f = &yuv_pool[i];
+    if (!f)
+        return NULL;
+    f->width = width;
+    f->height = height;
+    f->tex_w = tw;
+    uint8_t *dst = f->pixels;
+    for (int c = 0; c < 3; c++) {
+        int w = c ? width / 2 : width, h = c ? height / 2 : height, dw = c ? tw / 2 : tw;
+        for (int y = 0; y < h; y++)
+            memcpy(dst + y * dw, plane[c] + y * stride[c], (size_t)w);
+        dst += dw * h;
+    }
+    f->app_ref = 1;
+    return f;
+}
+
 void plat_frame_release(plat_frame *f)
 {
     if (f)
@@ -464,14 +523,16 @@ void plat_present(plat_frame *frame, const plat_present_info *info)
 
     if (gfx_ready) {
         /* The GPU has finished reading the frame when this returns, so no display reference. */
-        if (vita_gfx_present(frame ? frame->pixels : NULL, SCREEN_W, SCREEN_H, PIC_X, PIC_Y, info) == 0) {
+        int r = frame && frame->yuv ? vita_gfx_present_yuv(frame->pixels, frame->tex_w, frame->height, info)
+                                    : vita_gfx_present(frame ? frame->pixels : NULL, SCREEN_W, SCREEN_H, PIC_X, PIC_Y, info);
+        if (r == 0) {
             if (displayed)
                 displayed->display_ref = 0;
             displayed = NULL;
             return;
         }
     }
-    if (!frame || frame == displayed)
+    if (!frame || frame == displayed || frame->yuv)
         return;
     /* Fallback without the GPU: show the decoded framebuffer as it is, unscaled. */
     memset(&fb, 0, sizeof(fb));
@@ -501,6 +562,8 @@ void plat_screen_size(int *w, int *h)
 /* Frames live in uncached video memory: reads are slow, so callers sample sparsely. */
 int plat_frame_lock(plat_frame *f, const uint8_t **pixels, int *stride)
 {
+    if (f->yuv)
+        return -1;
     *pixels = f->pixels + (PIC_Y * SCREEN_W + PIC_X) * 4;
     *stride = SCREEN_W * 4;
     return 0;

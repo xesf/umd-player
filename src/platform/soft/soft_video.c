@@ -129,6 +129,23 @@ void plat_video_close(plat_video *v)
     free(v);
 }
 
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
+{
+    plat_frame *fr = calloc(1, sizeof(*fr));
+    if (!fr)
+        return NULL;
+    fr->width = width;
+    fr->height = height;
+    fr->stride = width * 4;
+    fr->bgra = malloc((size_t)fr->stride * (size_t)height);
+    if (!fr->bgra) {
+        free(fr);
+        return NULL;
+    }
+    yuv420_to_bgra(plane, stride, width, height, fr->bgra, fr->stride);
+    return fr;
+}
+
 int plat_frame_lock(plat_frame *f, const uint8_t **pixels, int *stride)
 {
     if (!f->bgra)

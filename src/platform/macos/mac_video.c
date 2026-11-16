@@ -18,22 +18,40 @@ struct plat_video {
     int out_count;
 };
 
-static CVPixelBufferRef make_image(const h264dec_frame *f)
+static CVPixelBufferRef make_image_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
 {
     CVPixelBufferRef image = NULL;
     CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFMutableDictionaryRef surface = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 
     CFDictionarySetValue(attrs, kCVPixelBufferIOSurfacePropertiesKey, surface);
-    if (CVPixelBufferCreate(NULL, (size_t)f->width, (size_t)f->height, kCVPixelFormatType_32BGRA, attrs, &image) == kCVReturnSuccess) {
+    if (CVPixelBufferCreate(NULL, (size_t)width, (size_t)height, kCVPixelFormatType_32BGRA, attrs, &image) == kCVReturnSuccess) {
         CVPixelBufferLockBaseAddress(image, 0);
-        yuv420_to_bgra(f->plane, f->stride, f->width, f->height, CVPixelBufferGetBaseAddress(image),
+        yuv420_to_bgra(plane, stride, width, height, CVPixelBufferGetBaseAddress(image),
                        (int)CVPixelBufferGetBytesPerRow(image));
         CVPixelBufferUnlockBaseAddress(image, 0);
     }
     CFRelease(surface);
     CFRelease(attrs);
     return image;
+}
+
+static CVPixelBufferRef make_image(const h264dec_frame *f)
+{
+    return make_image_yuv(f->plane, f->stride, f->width, f->height);
+}
+
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
+{
+    plat_frame *f = calloc(1, sizeof(*f));
+    if (!f)
+        return NULL;
+    f->image = make_image_yuv(plane, stride, width, height);
+    if (!f->image) {
+        free(f);
+        return NULL;
+    }
+    return f;
 }
 
 static void take_frames(plat_video *v)

@@ -95,6 +95,12 @@ void plat_video_flush(plat_video *v);   /* drop all state after a seek */
 void plat_video_drain(plat_video *v);
 void plat_video_close(plat_video *v);
 
+/* ---- Frames from the app's own decoders (DVD video) ----
+   Copies an 8-bit 4:2:0 picture (BT.601, limited range) into a frame plat_present can show.
+   The app owns it until plat_frame_release. NULL when no frame is free: the app drops that
+   picture. plat_frame_lock may return -1 for such a frame. */
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height);
+
 /* ---- Audio: 48 kHz interleaved 16-bit stereo, pulled from the app ---- */
 typedef void (*plat_audio_fill)(void *user, int16_t *out, int frames);
 int  plat_audio_open(int rate, plat_audio_fill fill, void *user);
