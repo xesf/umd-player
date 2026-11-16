@@ -98,8 +98,10 @@ void plat_video_close(plat_video *v);
 /* ---- Frames from the app's own decoders (DVD video) ----
    Copies an 8-bit 4:2:0 picture (BT.601, limited range) into a frame plat_present can show.
    The app owns it until plat_frame_release. NULL when no frame is free: the app drops that
-   picture. plat_frame_lock may return -1 for such a frame. */
-plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height);
+   picture. plat_frame_lock may return -1 for such a frame. interlaced: the picture holds two
+   fields; a platform without a field blend at presentation (the Vita) shows one field, its
+   lines doubled. */
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height, int interlaced);
 
 /* ---- Audio: 48 kHz interleaved 16-bit stereo, pulled from the app ---- */
 typedef void (*plat_audio_fill)(void *user, int16_t *out, int frames);

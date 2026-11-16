@@ -715,7 +715,7 @@ static void video_main(void *user)
                 continue;
             plat_frame *f = NULL;
             for (int tries = 0; !f && tries < 200 && !p->quit; tries++) {
-                f = plat_frame_from_yuv(fr.plane, fr.stride, fr.width, fr.height);
+                f = plat_frame_from_yuv(fr.plane, fr.stride, fr.width, fr.height, fr.interlaced);
                 if (!f) {
                     plat_mutex_lock(p->lock);
                     plat_cond_wait(p->cond, p->lock);   /* a frame comes free when one is shown */

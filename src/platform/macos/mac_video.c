@@ -41,8 +41,9 @@ static CVPixelBufferRef make_image(const h264dec_frame *f)
     return make_image_yuv(f->plane, f->stride, f->width, f->height);
 }
 
-plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height, int interlaced)
 {
+    (void)interlaced;   /* plat_present_info.deinterlace blends the fields */
     plat_frame *f = calloc(1, sizeof(*f));
     if (!f)
         return NULL;

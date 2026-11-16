@@ -439,7 +439,7 @@ static int yuv_pool_init(void)
     return 0;
 }
 
-plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height)
+plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[3], int width, int height, int interlaced)
 {
     plat_frame *f = NULL;
     int tw = ALIGN(width, 16);
@@ -455,10 +455,12 @@ plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[
     f->height = height;
     f->tex_w = tw;
     uint8_t *dst = f->pixels;
+    /* An interlaced picture shows its first field with each line doubled ("bob"), as the
+       field-coded UMDs do: the GPU has no field blend here, and woven fields comb on motion. */
     for (int c = 0; c < 3; c++) {
         int w = c ? width / 2 : width, h = c ? height / 2 : height, dw = c ? tw / 2 : tw;
         for (int y = 0; y < h; y++)
-            memcpy(dst + y * dw, plane[c] + y * stride[c], (size_t)w);
+            memcpy(dst + y * dw, plane[c] + (interlaced ? y & ~1 : y) * stride[c], (size_t)w);
         dst += dw * h;
     }
     f->app_ref = 1;
