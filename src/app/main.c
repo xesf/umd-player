@@ -59,7 +59,8 @@ int app_init(int argc, char **argv)
         direct.iso_path = current_path;
         direct.resume_key = base_name(current_path);
         if (dvdplay_is_dvd(current_path)) {
-            dvdplay_options d = {.iso_path = current_path, .title = direct.title, .resume_key = direct.resume_key, .subtitle = -2};
+            dvdplay_options d = {.iso_path = current_path, .title = direct.title, .resume_key = direct.resume_key, .subtitle = -2,
+                                 .menus = direct.title < 0 && settings_get()->start_disc};
             current_dvd = dvdplay_open(&d);
             return current_dvd ? 0 : 1;
         }
@@ -207,7 +208,9 @@ int app_frame(void)
         present_black();             /* until the movie's first frame */
         intro_count = intro_next = 0;
         if (library_is_dvd(lib, pick)) {
-            dvdplay_options d = {.iso_path = current_path, .title = -1, .resume_key = opt.resume_key, .subtitle = -2};
+            /* "Start with: Disc": through the DVD's own menus, as for UMDs */
+            dvdplay_options d = {.iso_path = current_path, .title = -1, .resume_key = opt.resume_key, .subtitle = -2,
+                                 .menus = settings_get()->start_disc};
             if ((current_dvd = dvdplay_open(&d)) == NULL) {
                 plat_log("cannot play %s\n", opt.iso_path);
                 library_notice(lib, "Cannot play this DVD image: see log.txt");

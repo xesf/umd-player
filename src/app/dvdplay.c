@@ -11,6 +11,8 @@
 #include "../core/dca/dts.h"
 #include "../core/dvd_ifo.h"
 #include "../core/dvd_lpcm.h"
+#include "../core/dvd_nav.h"
+#include "../core/dvd_pci.h"
 #include "../core/dvd_spu.h"
 #include "../core/icons.h"
 #include "../core/iso9660.h"
@@ -218,12 +220,35 @@ struct dvdplay {
     int sub_shown;
     /* the options panel */
     int menu_open, menu_row, menu_chapter;
+    /* what plays: a title (base_lba is its title set's VOB start), or with the disc's menus
+       a program chain from the navigation machine (absolute sectors, base_lba 0) */
+    uint32_t base_lba;
+    dvd_nav *nav;
+    nav_play np;
+    dvd_title pl_title;
+    dvd_vts pl_vts;
+    uint8_t *cell_still, *cell_cmd;
+    int cap;                    /* cells the playlist arrays hold */
+    int audio_open;             /* plat_audio_open succeeded */
+    volatile int reader_stop;   /* the reader thread is to end (a new program chain) */
+    int eof_cell;               /* the cell the reader stopped after */
+    int holding;                /* 1: a cell's still, 2: the program chain's still */
+    uint64_t hold_until;        /* plat_time_us, UINT64_MAX for as long as it takes */
+    int skip;                   /* × in a menu clip without buttons: end the cell now */
+    struct hli_unit { struct hli_unit *next; uint64_t at, end; dvd_hli h; } *hli_head, *hli_tail;
+    dvd_hli hli;                /* the buttons now */
+    int hli_on, button;         /* button: highlighted, 1-based */
+    uint64_t hli_end;
+    int menu_sub;               /* the menu domains' subpicture stream ID */
+    uint64_t tick_at;
     uint64_t decode_us;         /* time in mpeg2dec_feed, for the timing log */
     uint32_t decode_n;
     uint64_t perf_at;
     dvdplay_stats perf_prev;
     int full_power;             /* the CPU went to full speed because pictures came late */
 };
+
+static int nav_next(dvdplay *p);
 
 static void toast(dvdplay *p, icon_id icon, const char *fmt, ...)
 {
@@ -435,26 +460,58 @@ static void lpcm_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t 
 
 /* Cell and sector where title time t is: proportional inside the cell, then forward to the
    next VOBU (a navigation pack), where an I picture starts. */
+/* The first navigation pack at or after sector s (up to limit): its sector, and its VOBU start
+   time in *ptm. UINT32_MAX when there is none. */
+static uint32_t nav_at_or_after(dvdplay *p, uint32_t s, uint32_t limit, uint64_t *ptm)
+{
+    uint8_t buf[32 * UMD_SECTOR_SIZE];
+    while (s <= limit) {
+        uint32_t n = limit + 1 - s < 32 ? limit + 1 - s : 32;
+        if (sector_read(p, p->base_lba + s, n, buf) < 0)
+            return UINT32_MAX;
+        for (uint32_t k = 0; k < n; k++) {
+            uint64_t t = nav_start(buf + k * UMD_SECTOR_SIZE);
+            if (t != NO_PTS) {
+                *ptm = t;
+                return s + k;
+            }
+        }
+        s += n;
+    }
+    return UINT32_MAX;
+}
+
+/* Cell and sector where title time t is: a binary search on the VOBU start times of the cell's
+   navigation packs, so a seek lands on the VOBU that holds t (an I picture starts it). */
 static void locate(dvdplay *p, uint64_t t, int *cell, uint32_t *sector)
 {
     int c = 0;
     while (c + 1 < p->t->ncells && p->cell_start[c + 1] <= t)
         c++;
     const dvd_cell *cl = &p->t->cells[c];
-    uint64_t len = (uint64_t)cl->ms * 90, into = t > p->cell_start[c] ? t - p->cell_start[c] : 0;
-    uint32_t s = cl->first;
-    /* An interleaved cell (an angle block) starts from its first unit: a sector found by
-       proportion could belong to another angle. */
-    if (len && into < len && !cl->interleaved)
-        s = cl->first + (uint32_t)((uint64_t)(cl->last_vobu - cl->first) * into / len);
-    uint8_t buf[UMD_SECTOR_SIZE];
-    for (uint32_t k = s; k <= cl->last_vobu; k++)
-        if (sector_read(p, dvd_sector(&p->disc, p->t, k), 1, buf) == 0 && nav_start(buf) != NO_PTS) {
-            s = k;
-            break;
-        }
+    uint64_t into = t > p->cell_start[c] ? t - p->cell_start[c] : 0, first_ptm;
     *cell = c;
-    *sector = s;
+    *sector = cl->first;
+    /* An interleaved cell (an angle block) starts from its first unit: a sector found by
+       searching could belong to another angle. */
+    if (cl->interleaved || into < 45000 || nav_at_or_after(p, cl->first, cl->first, &first_ptm) != cl->first)
+        return;
+    uint64_t want = first_ptm + into;
+    uint32_t lo = cl->first, hi = cl->last_vobu;      /* lo: a VOBU that starts at or before want */
+    for (int probes = 0; probes < 24 && hi > lo + 1; probes++) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        uint64_t ptm;
+        uint32_t at = nav_at_or_after(p, mid, hi, &ptm);
+        if (at == UINT32_MAX || at >= hi) {
+            hi = mid;
+            continue;
+        }
+        if (ptm <= want)
+            lo = at;
+        else
+            hi = mid;
+    }
+    *sector = lo;
 }
 
 static void clear_queues(dvdplay *p)
@@ -473,6 +530,12 @@ static void clear_queues(dvdplay *p)
     }
     p->sub_tail = NULL;
     p->sub_count = 0;
+    while (p->hli_head) {
+        struct hli_unit *n = p->hli_head->next;
+        free(p->hli_head);
+        p->hli_head = n;
+    }
+    p->hli_tail = NULL;
     p->pcm_read = p->pcm_count = 0;
     p->pcm_timeline = 0;
     p->silence = 0;
@@ -496,13 +559,14 @@ static void reader_main(void *user)
     plat_mutex_lock(p->lock);
     gen = p->gen - 1;           /* start with a "seek" to the target */
     for (;;) {
-        if (p->quit)
+        if (p->quit || p->reader_stop)
             break;
         if (gen != p->gen) {
             gen = p->gen;
             uint64_t target = p->target;
             audio_id = p->audio_index >= 0 ? p->t->audio_id[p->audio_index] : -1;
-            sub_id = p->sub_index >= 0 ? p->t->subp_id[p->sub_index] : -1;
+            sub_id = p->nav && p->np.domain != NAV_VTST ? p->menu_sub
+                   : p->sub_index >= 0 ? p->t->subp_id[p->sub_index] : -1;
             rs->slen = rs->ssize = 0;
             memset(&rs->lpcm, 0, sizeof rs->lpcm);
             clear_queues(p);
@@ -516,7 +580,7 @@ static void reader_main(void *user)
             /* The cell's clock: its first VOBU starts at the cell's place on the title timeline. */
             uint8_t s[UMD_SECTOR_SIZE];
             uint64_t s_ptm = NO_PTS;
-            if (sector_read(p, dvd_sector(&p->disc, p->t, p->t->cells[cell].first), 1, s) == 0)
+            if (sector_read(p, (p->base_lba + p->t->cells[cell].first), 1, s) == 0)
                 s_ptm = nav_start(s);
             offset = s_ptm == NO_PTS ? 0 : (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
             plat_mutex_lock(p->lock);
@@ -535,7 +599,7 @@ static void reader_main(void *user)
         if (cl->interleaved && ilvu_end != UINT32_MAX && ilvu_end >= sector && ilvu_end + 1 - sector < n)
             n = ilvu_end + 1 - sector;
         uint32_t jump = UINT32_MAX;     /* the next sector to read when a unit ends in this chunk */
-        if (sector_read(p, dvd_sector(&p->disc, p->t, sector), n, buf) < 0)
+        if (sector_read(p, (p->base_lba + sector), n, buf) < 0)
             n = 0;
         for (uint32_t k = 0; k < n; k++) {
             const uint8_t *s = buf + k * UMD_SECTOR_SIZE;
@@ -545,6 +609,26 @@ static void reader_main(void *user)
                 uint64_t s_ptm = nav_start(s);
                 if (s_ptm != NO_PTS)
                     offset = (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
+            }
+            if (p->nav && nav_start(s) != NO_PTS) {
+                /* buttons: new highlight information, on the playlist's timeline */
+                struct hli_unit *h = malloc(sizeof *h);
+                if (h && dvd_pci_parse(s, &h->h) == 1 && (h->h.status == 1 || h->h.status == 3)) {
+                    h->next = NULL;
+                    h->at = (uint64_t)((int64_t)h->h.start + offset < 0 ? 0 : (int64_t)h->h.start + offset);
+                    h->end = h->h.end > h->h.start ? (uint64_t)((int64_t)h->h.end + offset) : NO_PTS;
+                    plat_mutex_lock(p->lock);
+                    if (gen == p->gen && (!p->hli_tail || memcmp(&p->hli_tail->h, &h->h, sizeof h->h) != 0)) {
+                        if (p->hli_tail)
+                            p->hli_tail->next = h;
+                        else
+                            p->hli_head = h;
+                        p->hli_tail = h;
+                        h = NULL;
+                    }
+                    plat_mutex_unlock(p->lock);
+                }
+                free(h);
             }
             if (cl->interleaved) {
                 uint32_t e, nx;
@@ -645,7 +729,10 @@ static void reader_main(void *user)
         if (gen != p->gen)
             continue;
         if (n == 0 || sector > cl->last) {
-            if (cell + 1 < p->t->ncells) {
+            p->eof_cell = cell;
+            /* With menus, a cell with a still time or a command ends the reading: the
+               navigation machine decides what follows it. */
+            if (cell + 1 < p->t->ncells && !(p->nav && (p->cell_still[cell] || p->cell_cmd[cell]))) {
                 cell++;
                 sector = p->t->cells[cell].first;
                 ilvu_end = ilvu_next = UINT32_MAX;
@@ -858,7 +945,7 @@ static void seek_to(dvdplay *p, int64_t t)
     clear_queues(p);
     plat_cond_broadcast(p->cond);
     plat_mutex_unlock(p->lock);
-    if (p->has_audio) {
+    if (p->audio_open) {
         plat_audio_reset();
         plat_mutex_lock(p->lock);
         p->played_base = plat_audio_played();   /* not every platform returns it to 0 */
@@ -871,6 +958,20 @@ static void seek_to(dvdplay *p, int64_t t)
     p->sub.rgba = NULL;
     p->sub_shown = 0;
     p->shown_pts = (uint64_t)t;
+}
+
+static int current_cell(const dvdplay *p)
+{
+    int c = 0;
+    while (c + 1 < p->t->ncells && p->cell_start[c + 1] <= p->shown_pts)
+        c++;
+    return c;
+}
+
+static uint32_t current_cell_ms(const dvdplay *p)
+{
+    int c = current_cell(p);
+    return p->shown_pts > p->cell_start[c] ? (uint32_t)((p->shown_pts - p->cell_start[c]) / 90) : 0;
 }
 
 static int current_chapter(const dvdplay *p)
@@ -957,6 +1058,8 @@ static void cycle_subtitles(dvdplay *p, int dir)
     }
 }
 
+static void draw_highlight(dvdplay *p);
+
 /* The subtitle unit whose time has come, and hiding the one shown when its time is over. */
 static void update_subtitle(dvdplay *p, uint64_t now)
 {
@@ -975,11 +1078,17 @@ static void update_subtitle(dvdplay *p, uint64_t now)
             break;
         free(p->sub.rgba);
         p->sub.rgba = NULL;
-        if (dvd_spu_decode(u->data, u->size, p->t->palette, &p->sub) == 0) {
+        free(p->sub.index);
+        p->sub.index = NULL;
+        int menu = p->nav && p->np.domain != NAV_VTST;
+        if ((menu ? dvd_spu_decode_menu(u->data, u->size, p->t->palette, &p->sub)
+                  : dvd_spu_decode(u->data, u->size, p->t->palette, &p->sub)) == 0) {
             p->sub_start = u->pts + p->sub.start;
             p->sub_stop = p->sub.stop == UINT32_MAX ? NO_PTS : u->pts + p->sub.stop;
             p->sub_overlay_id++;
             p->stats.subtitles++;
+            if (menu)
+                draw_highlight(p);
         }
         free(u);
     }
@@ -1130,8 +1239,8 @@ static void present(dvdplay *p)
 static void save_resume(dvdplay *p)
 {
     resume_entry e;
-    if (!p->key[0])
-        return;
+    if (!p->key[0] || p->nav)
+        return;                     /* with menus, the disc decides where to start */
     memset(&e, 0, sizeof e);
     snprintf(e.key, sizeof e.key, "%s", p->key);
     e.title = p->ti;
@@ -1311,7 +1420,8 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
                 (p->sub_index < 0 || (p->vts->subp[i].ext <= 1 && p->vts->subp[p->sub_index].ext > 1)))
                 p->sub_index = i;
     }
-    if (have_resume && re.title == p->ti) {
+    p->base_lba = p->vts->vob_lba;
+    if (have_resume && re.title == p->ti && !opt->menus) {
         if (re.audio >= 0 && re.audio < DVD_MAX_AUDIO && playable_audio(p, re.audio))
             p->audio_index = re.audio;
         if (re.screen >= 0 && re.screen < SCREEN_MODES)
@@ -1342,8 +1452,27 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     /* Software decoding fits the playback clock for most discs; dvdplay_update goes to full
        speed if pictures come late. */
     plat_set_power(PLAT_POWER_PLAYBACK);
-    if (p->has_audio && plat_audio_open(48000, audio_fill, p) < 0)
-        p->has_audio = 0;
+    if (opt->menus) {
+        /* The disc's own menus: the navigation machine starts at First Play. The sound
+           device stays open; each program chain says whether it has sound. */
+        p->nav = dvd_nav_open(&p->vol);
+        if (p->nav) {
+            p->audio_open = plat_audio_open(48000, audio_fill, p) == 0;
+            p->base_lba = 0;
+            p->t = NULL;
+            dvd_nav_start(p->nav);
+            p->vthread = plat_thread_start(video_main, p, "dvd video");
+            if (!p->vthread || !nav_next(p)) {
+                dvdplay_close(p);
+                return NULL;
+            }
+            p->bar_until = 0;
+            return p;
+        }
+        plat_log("dvd: no menus: the longest title plays\n");
+    }
+    p->audio_open = p->has_audio && plat_audio_open(48000, audio_fill, p) == 0;
+    p->has_audio = p->audio_open;
     p->reader = plat_thread_start(reader_main, p, "dvd reader");
     p->vthread = plat_thread_start(video_main, p, "dvd video");
     if (!p->reader || !p->vthread) {
@@ -1354,6 +1483,247 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
         toast(p, ICON_PLAY, "Resuming");
     p->bar_until = plat_time_us() + BAR_US;
     return p;
+}
+
+/* ---- the disc's menus ---- */
+
+static void threads_start_reader(dvdplay *p)
+{
+    p->reader_stop = 0;
+    p->reader = plat_thread_start(reader_main, p, "dvd reader");
+}
+
+static void reader_end(dvdplay *p)
+{
+    plat_mutex_lock(p->lock);
+    p->reader_stop = 1;
+    plat_cond_broadcast(p->cond);
+    plat_mutex_unlock(p->lock);
+    plat_thread_join(p->reader);
+    p->reader = NULL;
+}
+
+/* The program chain the navigation machine gave, as the playlist: its cells (absolute
+   sectors), programs as chapters, streams and palette. */
+static int build_playlist(dvdplay *p)
+{
+    const nav_play *np = &p->np;
+    int n = np->ncells;
+    if (n <= 0)
+        return -1;
+    if (n > p->cap) {
+        dvd_cell *c = realloc(p->pl_title.cells, sizeof *c * (size_t)n);
+        uint8_t *st = realloc(p->cell_still, (size_t)n), *cm = realloc(p->cell_cmd, (size_t)n);
+        uint64_t *cs = realloc(p->cell_start, sizeof *cs * (size_t)(n + 1));
+        if (c) p->pl_title.cells = c;
+        if (st) p->cell_still = st;
+        if (cm) p->cell_cmd = cm;
+        if (cs) p->cell_start = cs;
+        if (!c || !st || !cm || !cs)
+            return -1;
+        p->cap = n;
+    }
+    dvd_title *t = &p->pl_title;
+    t->ncells = n;
+    t->angles = 1;
+    for (int i = 0; i < n; i++) {
+        t->cells[i].first = np->cells[i].first;
+        t->cells[i].last = np->cells[i].last;
+        t->cells[i].last_vobu = np->cells[i].last_vobu;
+        t->cells[i].ms = np->cells[i].ms;
+        t->cells[i].interleaved = np->cells[i].interleaved;
+        p->cell_still[i] = np->cells[i].still;
+        p->cell_cmd[i] = np->cells[i].cmd;
+    }
+    free(t->chapter_ms);
+    free(t->chapter_cell);
+    t->nchapters = np->nprograms > 0 ? np->nprograms : 1;
+    t->chapter_ms = calloc((size_t)t->nchapters, sizeof *t->chapter_ms);
+    t->chapter_cell = calloc((size_t)t->nchapters, sizeof *t->chapter_cell);
+    if (!t->chapter_ms || !t->chapter_cell)
+        return -1;
+    p->cell_start[0] = 0;
+    for (int i = 0; i < n; i++)
+        p->cell_start[i + 1] = p->cell_start[i] + (uint64_t)t->cells[i].ms * 90;
+    for (int c = 0; c < t->nchapters; c++) {
+        int cell = np->nprograms > 0 ? np->program_cell[c] : 0;
+        t->chapter_cell[c] = (uint32_t)cell;
+        t->chapter_ms[c] = (uint32_t)(p->cell_start[cell < n ? cell : 0] / 90);
+    }
+    t->ms = (uint32_t)(p->cell_start[n] / 90);
+    memcpy(t->audio_id, np->audio_id, sizeof t->audio_id);
+    memcpy(t->subp_id, np->subp_id, sizeof t->subp_id);
+    memcpy(t->palette, np->palette, sizeof t->palette);
+    /* stream attributes: the title set's for titles; menus only need the stream IDs */
+    if (np->domain == NAV_VTST && np->vtsn >= 1 && np->vtsn <= p->disc.nvts)
+        p->pl_vts = p->disc.vts[np->vtsn - 1];
+    else
+        memset(&p->pl_vts, 0, sizeof p->pl_vts);
+    p->pl_vts.wide = (uint8_t)np->wide;
+    p->pl_vts.pal = (uint8_t)np->pal;
+    p->pl_vts.width = (uint16_t)np->width;
+    p->pl_vts.height = (uint16_t)np->height;
+    if (np->domain != NAV_VTST) {
+        p->pl_vts.naudio = DVD_MAX_AUDIO;
+        p->pl_vts.nsubp = DVD_MAX_SUBP;
+    }
+    p->t = t;
+    p->vts = &p->pl_vts;
+    p->length = p->cell_start[n];
+    return 0;
+}
+
+static int playable_audio(const dvdplay *p, int i);
+
+/* Plays what the navigation machine gives next. Returns 0 when the disc stopped. */
+static int nav_next(dvdplay *p)
+{
+    int r = dvd_nav_play(p->nav, &p->np);
+    if (r <= 0) {
+        if (r < 0)
+            plat_log("dvd: menus: %s\n", dvd_nav_error(p->nav));
+        return 0;
+    }
+    if (p->reader)
+        reader_end(p);
+    if (build_playlist(p) < 0)
+        return 0;
+    const nav_play *np = &p->np;
+    plat_log("dvd: %s vts %d pgc %d: %d cells, start cell %d\n",
+             np->domain == NAV_FP ? "first play" : np->domain == NAV_VMGM ? "VMG menu" : np->domain == NAV_VTSM ? "VTS menu" : "title",
+             np->vtsn, np->pgcn, np->ncells, np->start_cell + 1);
+    p->video_w = np->width;
+    p->video_h = np->height;
+    p->sar_w = (np->wide ? 16 : 4) * np->height;
+    p->sar_h = (np->wide ? 9 : 3) * np->width;
+    p->audio_index = np->audio >= 0 && playable_audio(p, np->audio) ? np->audio : -1;
+    for (int i = 0; p->audio_index < 0 && i < DVD_MAX_AUDIO; i++)
+        if (playable_audio(p, i))
+            p->audio_index = i;
+    p->has_audio = p->audio_open && p->audio_index >= 0;
+    p->sub_index = np->domain == NAV_VTST && np->subp_shown && np->subp >= 0 && np->subp_id[np->subp] >= 0 ? np->subp : -1;
+    p->menu_sub = np->subp >= 0 && np->subp_id[np->subp] >= 0 ? np->subp_id[np->subp] : np->subp_id[0] >= 0 ? np->subp_id[0] : 0x20;
+    p->hli_on = 0;
+    p->holding = 0;
+    p->skip = 0;
+    p->menu_open = 0;
+    seek_to(p, (int64_t)(p->cell_start[np->start_cell] + (uint64_t)np->start_ms * 90));
+    threads_start_reader(p);
+    return p->reader != NULL;
+}
+
+/* The cell the reader stopped after has been shown (and its still time is over). */
+static int nav_cell_end(dvdplay *p)
+{
+    int next = -1, cell = p->eof_cell;
+    int r = p->holding == 2 ? 2 : dvd_nav_cell_done(p->nav, cell, &next);
+    if (r == 1 && next >= 0 && next < p->t->ncells) {
+        p->holding = 0;
+        seek_to(p, (int64_t)p->cell_start[next]);
+        return 1;
+    }
+    if (r == 2) {
+        /* the program chain is over: its still time first, then its post commands */
+        if (p->holding != 2 && p->np.pgc_still) {
+            p->holding = 2;
+            p->hold_until = p->np.pgc_still == 255 ? UINT64_MAX : plat_time_us() + (uint64_t)p->np.pgc_still * 1000000;
+            return 1;
+        }
+        p->holding = 0;
+        dvd_nav_pgc_done(p->nav);
+        return nav_next(p);
+    }
+    p->holding = 0;
+    return r < 0 ? 0 : nav_next(p);
+}
+
+/* Buttons whose time has come, and the highlight drawn into the menu's subpicture. */
+static void update_buttons(dvdplay *p, uint64_t now)
+{
+    int changed = 0;
+    for (;;) {
+        struct hli_unit *u = NULL;
+        plat_mutex_lock(p->lock);
+        if (p->hli_head && p->hli_head->at <= now) {
+            u = p->hli_head;
+            p->hli_head = u->next;
+            if (!p->hli_head)
+                p->hli_tail = NULL;
+        }
+        plat_mutex_unlock(p->lock);
+        if (!u)
+            break;
+        p->hli = u->h;
+        p->hli_end = u->end;
+        p->hli_on = p->hli.count > 0;
+        int b = dvd_nav_sprm(p->nav, 8) >> 10;
+        if (p->hli.force_select)
+            b = p->hli.force_select;
+        p->button = b >= 1 && b <= p->hli.count ? b : 1;
+        dvd_nav_set_button(p->nav, p->button);
+        changed = 1;
+        free(u);
+    }
+    if (changed) {
+        if (p->hli_on)
+            plat_log("dvd: %d buttons, button %d highlighted%s\n", p->hli.count, p->button,
+                     p->sub.index ? "" : " (no menu picture yet)");
+        draw_highlight(p);
+    }
+    if (p->hli_on && p->hli_end != NO_PTS && now >= p->hli_end) {
+        p->hli_on = 0;
+        changed = 1;
+    }
+    if (changed)
+        p->dirty = 1;
+}
+
+static void draw_highlight(dvdplay *p)
+{
+    if (!p->hli_on || !p->sub.index || p->button < 1 || p->button > p->hli.count)
+        return;
+    const dvd_button *b = &p->hli.button[p->button - 1];
+    int k = b->scheme >= 1 && b->scheme <= 3 ? b->scheme - 1 : 0;
+    dvd_spu_highlight(&p->sub, p->t->palette, b->x0, b->y0, b->x1, b->y1, p->hli.sel_color[k], p->hli.sel_alpha[k]);
+    p->sub_overlay_id++;
+    p->sub_shown = -1;          /* make update_subtitle hand it over again */
+}
+
+static void activate_button(dvdplay *p)
+{
+    int next = -1;
+    if (p->button < 1 || p->button > p->hli.count)
+        return;
+    int r = dvd_nav_button(p->nav, p->hli.button[p->button - 1].cmd, p->button, &next);
+    if (r == 1) {
+        if (!nav_next(p))
+            p->leave = 1;
+    } else if (r == 2 && next >= 0 && next < p->t->ncells) {
+        seek_to(p, (int64_t)p->cell_start[next]);
+    } else {
+        int b = dvd_nav_sprm(p->nav, 8) >> 10;   /* the command may have moved the highlight */
+        if (b >= 1 && b <= p->hli.count && b != p->button) {
+            p->button = b;
+            draw_highlight(p);
+        }
+    }
+}
+
+static void button_input(dvdplay *p, uint32_t pressed)
+{
+    const dvd_button *b = &p->hli.button[p->button - 1];
+    int to = (pressed & PLAT_BTN_UP) ? b->up : (pressed & PLAT_BTN_DOWN) ? b->down
+           : (pressed & PLAT_BTN_LEFT) ? b->left : (pressed & PLAT_BTN_RIGHT) ? b->right : 0;
+    if (to >= 1 && to <= p->hli.count && to != p->button) {
+        p->button = to;
+        dvd_nav_set_button(p->nav, to);
+        draw_highlight(p);
+        if (p->hli.button[to - 1].auto_action)
+            activate_button(p);
+        return;
+    }
+    if (pressed & (PLAT_BTN_CROSS | PLAT_BTN_START))
+        activate_button(p);
 }
 
 static void play_input(dvdplay *p, uint32_t pressed)
@@ -1413,10 +1783,43 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
     uint64_t now = 0, t = plat_time_us();
     int new_frame = 0;
 
-    if (p->menu_open)
+    if (p->nav && p->np.domain != NAV_VTST && !p->menu_open) {
+        /* a menu: buttons, or × to skip a clip without them; ○ goes back to the film */
+        if (p->hli_on)
+            button_input(p, pressed);
+        else if (pressed & PLAT_BTN_CROSS)
+            p->skip = 1;
+        if (pressed & PLAT_BTN_CIRCLE) {
+            if (dvd_nav_resume(p->nav)) {
+                if (!nav_next(p))
+                    p->leave = 1;
+            } else {
+                p->leave = 1;
+            }
+        }
+        if (pressed & PLAT_BTN_SQUARE) {
+            p->mode = (screen_mode)((p->mode + 1) % SCREEN_MODES);
+            toast(p, ICON_SCREEN, "%s", screen_mode_name(p->mode));
+            p->dirty = 1;
+        }
+    } else if (p->menu_open) {
         menu_input(p, pressed);
-    else
+    } else if (p->nav && (pressed & PLAT_BTN_CIRCLE)) {
+        /* in a film: ○ calls the disc's menu (the root menu, else the title menu) */
+        dvd_nav_set_position(p->nav, current_cell(p), current_cell_ms(p));
+        if (dvd_nav_menu(p->nav, 3) || dvd_nav_menu(p->nav, 2)) {
+            if (!nav_next(p))
+                p->leave = 1;
+        } else {
+            p->leave = 1;
+        }
+    } else if (p->nav && p->hli_on) {
+        button_input(p, pressed);    /* buttons over a film */
+    } else {
+        if (p->nav)
+            pressed &= ~(uint32_t)(PLAT_BTN_L | PLAT_BTN_R);   /* titles change through the menus */
         play_input(p, pressed);
+    }
     if (p->leave) {
         save_resume(p);
         return 0;
@@ -1467,7 +1870,35 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
     if (running)
         p->stats.now = now;
 
-    if (done && p->started) {
+    if (p->nav) {
+        /* the end of the cells read: a still, then the navigation machine */
+        if (p->holding && p->hold_until != UINT64_MAX && t >= p->hold_until)
+            p->hold_until = 0;
+        if (((done && p->started) || p->skip) && !p->holding) {
+            p->skip = 0;
+            int cell = p->eof_cell, still = p->cell_still && cell < p->t->ncells ? p->cell_still[cell] : 0;
+            if (still) {
+                p->holding = 1;
+                p->hold_until = still == 255 ? UINT64_MAX : t + (uint64_t)still * 1000000;
+            } else if (!nav_cell_end(p)) {
+                p->finished = 1;
+                return 0;
+            }
+        } else if (p->holding && (p->hold_until == 0 || p->skip)) {
+            p->skip = 0;
+            if (!nav_cell_end(p)) {
+                p->finished = 1;
+                return 0;
+            }
+        }
+        if (t - p->tick_at >= 1000000 && !p->paused) {
+            if (p->tick_at && dvd_nav_tick(p->nav, 1) && !nav_next(p))
+                return 0;
+            p->tick_at = t;
+            if (p->np.domain == NAV_VTST)
+                dvd_nav_set_position(p->nav, current_cell(p), current_cell_ms(p));
+        }
+    } else if (done && p->started) {
         p->finished = 1;
         save_resume(p);
         return 0;
@@ -1496,6 +1927,8 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
         plat_keep_awake();
         p->last_awake = t;
     }
+    if (p->nav)
+        update_buttons(p, running ? now : p->shown_pts);
     update_subtitle(p, running ? now : p->shown_pts);
     if (update_osd(p) || new_frame || p->dirty)
         present(p);
@@ -1529,7 +1962,7 @@ void dvdplay_close(dvdplay *p)
     }
     plat_thread_join(p->reader);
     plat_thread_join(p->vthread);
-    if (p->has_audio)
+    if (p->audio_open)
         plat_audio_close();
     pool_stop(&p->pool);
     if (p->lock) {
@@ -1544,6 +1977,15 @@ void dvdplay_close(dvdplay *p)
     if (p->lock)
         plat_mutex_destroy(p->lock);
     free(p->sub.rgba);
+    free(p->sub.index);
+    if (p->nav) {
+        dvd_nav_close(p->nav);
+        free(p->pl_title.cells);
+        free(p->pl_title.chapter_ms);
+        free(p->pl_title.chapter_cell);
+        free(p->cell_still);
+        free(p->cell_cmd);
+    }
     free(p->ui.rgba);
     free(p->pcm);
     free(p->cell_start);

@@ -2,7 +2,8 @@
    the clock, the frames shown, dropped and late, and sound underruns.
      dvdplaytest <iso> <seconds> [title] [<time>:<button>]...
    Buttons as in playtest: up down left right cross circle square triangle l r start select.
-   DVD_START=seconds starts there; DVD_SUB=n picks subtitle stream n (-1 off).
+   DVD_START=seconds starts there; DVD_SUB=n picks subtitle stream n (-1 off); DVD_MENUS=1 plays
+   through the disc's menus.
    Exits with 1 if no frame was shown for 3 s while playing (a stall). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,8 @@ int main(int argc, char **argv)
     dvdplay_options opt = {.iso_path = argv[1], .title = -1, .subtitle = -2};
     if (getenv("DVD_START"))
         opt.start = (uint64_t)(atof(getenv("DVD_START")) * 90000);
+    if (getenv("DVD_MENUS"))
+        opt.menus = 1;
     if (getenv("DVD_SUB"))
         opt.subtitle = atoi(getenv("DVD_SUB"));
     if (argc > 3 && !strchr(argv[3], ':')) {

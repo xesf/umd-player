@@ -24,6 +24,7 @@ typedef struct dvdplay_options {
     const char *resume_key;   /* remember the position under this name, or NULL */
     uint64_t start;           /* 90 kHz title time to start at, 0 for the start or the resume point */
     int subtitle;             /* logical subtitle stream, -1 for off, -2 for the settings' choice */
+    int menus;                /* play through the disc's menus (First Play), not one title */
 } dvdplay_options;
 
 /* NULL when the image is not DVD-Video or cannot be played. */
