@@ -22,6 +22,22 @@ you can change the decoder and rebuild the app with it
 FFmpeg: https://ffmpeg.org
 
 ------------------------------------------------------------------------------
+DTS core audio decoder: src/core/dca/
+GNU Lesser General Public License, version 2.1 or later (COPYING.LGPLv2.1)
+
+Derived from FFmpeg n7.1 (libavcodec/dca_core.c, dca_core.h, dcadata.c,
+dcadata.h, dcahuff.c, dcahuff.h, dcadsp.c, synth_filter.c, dcamath.h):
+  Copyright (C) 2016 foo86
+  Copyright (C) 2004 Gildas Bazin
+  Copyright (C) 2004 Benjamin Zores
+  Copyright (C) 2006 Benjamin Larsson
+  Copyright (C) 2007 Konstantin Shishkov
+Changes for UMD Player, Copyright (c) 2026 xesf, are noted in each file.
+
+As for the ATRAC3plus decoder, the complete source and build files are at
+https://github.com/xesf/umd-player.
+
+------------------------------------------------------------------------------
 H.264 CABAC context initialisation table: src/core/h264_cabac_tables.c
 The values are those of ITU-T H.264 tables 9-12 to 9-33, as tabulated in
 openh264 (https://github.com/cisco/openh264,

@@ -31,7 +31,8 @@ CORE = src/core/disc_image.c src/core/iso9660.c src/core/umdv.c src/core/mpeg_ps
        src/core/vtiming.c src/core/deint.c src/core/png.c src/core/canvas.c src/core/font8x8.c src/core/cropdetect.c src/core/sfo.c src/core/icons.c \
        src/core/rco.c src/core/vag.c src/core/vsmx.c src/core/jpeg.c src/core/yuv.c src/core/hash.c \
        src/core/h264dec.c src/core/h264dec_slice.c src/core/h264dec_recon.c src/core/h264dec_deblock.c src/core/h264_cabac_tables.c \
-       src/core/dvd_ifo.c src/core/dvd_spu.c src/core/dvd_lpcm.c src/core/mp2dec.c src/core/mpeg2dec.c src/core/ac3dec.c
+       src/core/dvd_ifo.c src/core/dvd_spu.c src/core/dvd_lpcm.c src/core/mp2dec.c src/core/mpeg2dec.c src/core/ac3dec.c \
+       src/core/dca/dca_core.c src/core/dca/dcadata.c src/core/dca/dcahuff.c src/core/dca/dts.c
 AT3P = $(wildcard src/core/atrac3p/*.c)
 APP = src/app/main.c src/app/player.c src/app/screen.c src/app/osd.c src/app/library.c src/app/resume.c \
       src/app/backdrop.c src/app/backdrop_png.c src/app/manual.c src/app/manual_png.c src/app/settings.c src/app/intro.c src/app/disc.c src/app/menu.c src/app/sfx.c src/app/infosheet.c src/app/dvdplay.c
@@ -84,7 +85,7 @@ $(BUILD)/src/platform/%.o: src/platform/%.c $(wildcard src/platform/*.h src/plat
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu99 -O2 -g -Wall -Wextra -c -o $@ $<
 
-$(BUILD)/%.o: %.c $(wildcard src/core/*.h src/app/*.h src/platform/*.h)
+$(BUILD)/%.o: %.c $(wildcard src/core/*.h src/core/dca/*.h src/app/*.h src/platform/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 

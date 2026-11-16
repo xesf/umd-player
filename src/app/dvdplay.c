@@ -8,6 +8,7 @@
 
 #include "../core/ac3dec.h"
 #include "../core/canvas.h"
+#include "../core/dca/dts.h"
 #include "../core/dvd_ifo.h"
 #include "../core/dvd_lpcm.h"
 #include "../core/dvd_spu.h"
@@ -239,14 +240,16 @@ static void toast(dvdplay *p, icon_id icon, const char *fmt, ...)
 typedef struct reader_state {
     ac3dec *ac3;
     mp2dec *mp2;
+    dtsdec *dts;
+    float dch[DTS_MAX_CHANNELS][DTS_MAX_SAMPLES];
     uint8_t abuf[16384];
     uint32_t alen;
     struct { uint32_t at; uint64_t pts; } apts[16];   /* frames that start at abuf offsets */
     int apts_n;
     uint64_t next_apts;
-    float l[AC3_FRAME_SAMPLES], r[AC3_FRAME_SAMPLES];   /* AC3_FRAME_SAMPLES > MP2_FRAME_SAMPLES */
+    float l[DTS_MAX_SAMPLES], r[DTS_MAX_SAMPLES];   /* the longest frame of the three codecs */
     float ch[AC3_MAX_CHANNELS][AC3_FRAME_SAMPLES];
-    int16_t s16[AC3_FRAME_SAMPLES * 2];
+    int16_t s16[DTS_MAX_SAMPLES * 2];
     dvd_lpcm lpcm;
     uint8_t sbuf[65536];        /* the subtitle unit being collected */
     uint32_t slen, ssize;
@@ -321,12 +324,15 @@ static void pcm_put(dvdplay *p, const int16_t *s, uint32_t n, uint64_t pts)
     }
 }
 
-/* AC-3 (mp2 0) or MPEG-1 Layer II (mp2 1) bytes: frames are cut from the stream and decoded
-   into the ring. pts belongs to the first frame that starts at or after offset first. */
-static void audio_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t n, uint64_t pts, uint32_t first, int mp2)
+enum { CODEC_AC3, CODEC_MP2, CODEC_DTS };
+
+/* AC-3, MPEG-1 Layer II or DTS bytes: frames are cut from the stream and decoded into the
+   ring. pts belongs to the first frame that starts at or after offset first. */
+static void audio_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t n, uint64_t pts, uint32_t first, int codec)
 {
-    uint64_t frame_ticks = mp2 ? 2160 : 2880;
-    int frame_samples = mp2 ? MP2_FRAME_SAMPLES : AC3_FRAME_SAMPLES;
+    int mp2 = codec == CODEC_MP2;
+    uint64_t frame_ticks = 0;
+    int frame_samples = 0;
     if (rs->alen + n > sizeof rs->abuf)
         rs->alen = rs->apts_n = 0;            /* lost sync: start again */
     if (pts != NO_PTS && rs->apts_n < 16) {
@@ -343,14 +349,27 @@ static void audio_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t
         for (; pos + 7 <= rs->alen; pos++) {
             ac3_info ai;
             mp2_info mi;
-            if (mp2 ? mp2_parse_info(rs->abuf + pos, rs->alen - pos, &mi) == 0 && mi.sample_rate == 48000
-                    : ac3_parse_info(rs->abuf + pos, rs->alen - pos, &ai) == 0) {
-                fsize = mp2 ? mi.frame_size : ai.frame_size;
+            dts_info di;
+            if (codec == CODEC_MP2 && mp2_parse_info(rs->abuf + pos, rs->alen - pos, &mi) == 0 && mi.sample_rate == 48000) {
+                fsize = mi.frame_size;
+                frame_samples = MP2_FRAME_SAMPLES;
+                break;
+            }
+            if (codec == CODEC_AC3 && ac3_parse_info(rs->abuf + pos, rs->alen - pos, &ai) == 0) {
+                fsize = ai.frame_size;
+                frame_samples = AC3_FRAME_SAMPLES;
+                break;
+            }
+            if (codec == CODEC_DTS && dts_parse_info(rs->abuf + pos, rs->alen - pos, &di) == 0 && di.sample_rate == 48000 &&
+                di.samples > 0 && di.samples <= DTS_MAX_SAMPLES) {
+                fsize = di.frame_size;
+                frame_samples = di.samples;
                 break;
             }
         }
         if (!fsize || pos + fsize > rs->alen)
             break;
+        frame_ticks = (uint64_t)frame_samples * 15 / 8;
         uint64_t fpts = rs->next_apts;
         for (int k = 0; k < rs->apts_n; k++)
             if (rs->apts[k].at <= pos)
@@ -363,11 +382,21 @@ static void audio_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t
         float *out[AC3_MAX_CHANNELS];
         for (int c = 0; c < AC3_MAX_CHANNELS; c++)
             out[c] = rs->ch[c];
-        int ok = mp2 ? mp2dec_decode(rs->mp2, rs->abuf + pos, fsize, rs->l, rs->r) == 0
+        int ok;
+        if (codec == CODEC_DTS) {
+            float *dout[DTS_MAX_CHANNELS];
+            for (int c = 0; c < DTS_MAX_CHANNELS; c++)
+                dout[c] = rs->dch[c];
+            ok = dtsdec_decode(rs->dts, rs->abuf + pos, fsize, dout) >= 0;
+            if (ok)
+                dtsdec_downmix(rs->dts, dout, rs->l, rs->r, frame_samples);
+        } else {
+            ok = mp2 ? mp2dec_decode(rs->mp2, rs->abuf + pos, fsize, rs->l, rs->r) == 0
                      : ac3dec_decode(rs->ac3, rs->abuf + pos, fsize, out) >= 0;
-        if (ok && fpts != NO_PTS) {
-            if (!mp2)
+            if (ok && !mp2)
                 ac3dec_downmix(rs->ac3, out, rs->l, rs->r);
+        }
+        if (ok && fpts != NO_PTS) {
             for (int i = 0; i < frame_samples; i++) {
                 float a = rs->l[i] * 32768.0f, b = rs->r[i] * 32768.0f;
                 rs->s16[2 * i] = (int16_t)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
@@ -461,7 +490,7 @@ static void reader_main(void *user)
     uint32_t sector = 0, ilvu_end = UINT32_MAX, ilvu_next = UINT32_MAX;
     int64_t offset = 0;
 
-    if (!rs || !buf || !(rs->ac3 = ac3dec_open()) || !(rs->mp2 = mp2dec_open()))
+    if (!rs || !buf || !(rs->ac3 = ac3dec_open()) || !(rs->mp2 = mp2dec_open()) || !(rs->dts = dtsdec_open()))
         goto out;
     plat_mutex_lock(p->lock);
     gen = p->gen - 1;           /* start with a "seek" to the target */
@@ -594,9 +623,13 @@ static void reader_main(void *user)
                            pk.sub_id == audio_id && pk.size > 4) {
                     /* sub ID, frame count, offset of the first frame after these 4 bytes, plus 1 */
                     uint32_t first = (uint32_t)(pk.data[2] << 8 | pk.data[3]);
-                    audio_bytes(p, rs, pk.data + 4, pk.size - 4, pts, first ? first - 1 : 0, 0);
+                    audio_bytes(p, rs, pk.data + 4, pk.size - 4, pts, first ? first - 1 : 0, CODEC_AC3);
+                } else if (pk.stream_id == PS_STREAM_PRIVATE1 && audio_id >= 0x88 && audio_id < 0x90 &&
+                           pk.sub_id == audio_id && pk.size > 4) {
+                    uint32_t first = (uint32_t)(pk.data[2] << 8 | pk.data[3]);
+                    audio_bytes(p, rs, pk.data + 4, pk.size - 4, pts, first ? first - 1 : 0, CODEC_DTS);
                 } else if (pk.stream_id == audio_id && audio_id >= 0xC0 && audio_id < 0xC8 && pk.size > 0) {
-                    audio_bytes(p, rs, pk.data, pk.size, pts, 0, 1);
+                    audio_bytes(p, rs, pk.data, pk.size, pts, 0, CODEC_MP2);
                 }
             }
             if (cl->interleaved && sector + k == ilvu_end) {
@@ -626,6 +659,7 @@ out:
     if (rs) {
         ac3dec_close(rs->ac3);
         mp2dec_close(rs->mp2);
+        dtsdec_close(rs->dts);
     }
     free(rs);
     free(buf);
@@ -873,7 +907,7 @@ static void audio_label(const dvdplay *p, int i, char *out, size_t size)
 static int playable_audio(const dvdplay *p, int i)
 {
     int id = i < p->vts->naudio ? p->t->audio_id[i] : -1;
-    return (id >= 0x80 && id < 0x88) || (id >= 0xA0 && id < 0xA8) || (id >= 0xC0 && id < 0xC8);   /* AC-3, LPCM, MPEG */
+    return id >= 0x80 && (id < 0x90 || (id >= 0xA0 && id < 0xA8) || (id >= 0xC0 && id < 0xC8));   /* AC-3, DTS, LPCM, MPEG */
 }
 
 static void cycle_audio(dvdplay *p, int dir)

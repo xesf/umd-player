@@ -63,6 +63,10 @@ add_executable(umdplayer
   src/core/mp2dec.c
   src/core/mpeg2dec.c
   src/core/ac3dec.c
+  src/core/dca/dca_core.c
+  src/core/dca/dcadata.c
+  src/core/dca/dcahuff.c
+  src/core/dca/dts.c
   src/app/sfx.c
   src/core/rco.c
   src/core/vag.c
