@@ -129,7 +129,20 @@ Write an AC-3 decoder (`src/core/ac3.c`), and LPCM and MPEG-1 Layer II decoders.
 
 Check: every track on the Phase 1 DVDs matches FFmpeg within 1 LSB at 16 bits (`tools/pcmcmp.py`). The CPU time on the Vita is in this document.
 
-### Phase 4: playback
+### Phase 4: playback (in progress)
+
+Status (2026-11-16): `src/app/dvdplay.c` plays a DVD title, separate from `player.c` so UMD playback does not change. The library lists DVD images (`VIDEO_TS` and no `UMD_VIDEO`) by their volume name and opens them with it, and so does a DVD image given on the command line.
+
+- The reader thread reads the title's cells in order. Each cell's time stamps move onto the title's timeline: the cell's first navigation pack gives its start time, and the IFO gives its place in the title. Seeking, chapters, and the time bar use that timeline.
+- Interleaved cells (angle blocks) follow the angle's units through the DSI packets of the navigation packs. Reading them straight through mixed the angles of *Star Wars*' opening.
+- MPEG-2 decodes on a video thread with 3 slice threads. Frames go to the platform with `plat_frame_from_yuv`; on the Vita the GPU converts the YUV planes.
+- AC-3 decodes in the reader into a 2 s PCM ring. The ring keeps one continuous timeline from the last seek; the clock is the sound played. When the sound ends before the last pictures, the clock goes on by the wall clock.
+- Controls as for UMDs: × pause, ←/→ 10 s, ↑/↓ chapters, L/R other titles of a minute or more, □ screen mode, ○ back. △ steps through the audio tracks (AC-3 only so far) until there is an options panel. The position is saved for resume.
+
+`tools/dvdplaytest` plays a title headlessly and reports, every second, the clock and the frames shown, dropped, and late. On the Mac, *Mad Max* and *Star Wars* play at 25 frames a second with nothing dropped and no sound underruns, through seeks, chapter jumps, track changes, pause, the angle cells, and the end of a title.
+
+Not done yet: the Vita run, subtitles (Phase 5), LPCM and DTS audio, an options panel, covers in the library, and UDF-only images.
+
 
 Add a DVD source behind `src/core/umd_source.h`, so that the library, the title list, the chapters, and the options panel work as they do for UMDs.
 
