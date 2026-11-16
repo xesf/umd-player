@@ -141,7 +141,11 @@ Status (2026-11-16): `src/app/dvdplay.c` plays a DVD title, separate from `playe
 
 `tools/dvdplaytest` plays a title headlessly and reports, every second, the clock and the frames shown, dropped, and late. On the Mac, *Mad Max* and *Star Wars* play at 25 frames a second with nothing dropped and no sound underruns, through seeks, chapter jumps, track changes, pause, the angle cells, and the end of a title.
 
-Not done yet: the Vita run, subtitles (Phase 5), LPCM and DTS audio, an options panel, covers in the library, and UDF-only images.
+On the Vita (log of 2026-11-16, *Mad Max*, 444 MHz): 24.0 to 24.6 frames a second shown in the 10 s periods with no more than two chapter jumps or track switches, 0 late frames, decode 9 to 17 ms a frame on 3 cores against the 40 ms a frame lasts, 5 or 6 frames and about 1.9 s of sound queued. Periods with several seeks show 18.6 to 21.9 frames a second, because each seek restarts at the next I picture.
+
+Added since: subtitles (`src/core/dvd_spu.c`, Phase 5), an options panel (audio, subtitles, screen, chapter), LPCM (`dvd_lpcm.c`, identical to FFmpeg), MPEG-1 Layer II (`mp2dec.c`, 62 dB from FFmpeg), DTS (a port of FFmpeg's core decoder in `src/core/dca/`, 137 dB from FFmpeg), the settings' audio, subtitle and screen defaults, and line-doubled fields for interlaced pictures on the Vita.
+
+Not done yet: DVD menus (the title list and L/R stand in for them), covers in the library, UDF-only images, and the NEON work to play at 333 MHz. *Mad Max*'s IFO lists a DTS stream that no title uses, so DTS has been tested with stream files only, not inside a DVD.
 
 
 Add a DVD source behind `src/core/umd_source.h`, so that the library, the title list, the chapters, and the options panel work as they do for UMDs.
