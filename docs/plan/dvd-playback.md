@@ -163,7 +163,18 @@ Write `dvd_spu.c`, with the palette from the program chain. Draw subtitles the s
 
 Check: subtitles appear at the same time and position as in a DVD player, within one frame.
 
-### Phase 6: DVD menus (later)
+### Phase 6: DVD menus (done, 2026-11-16)
+
+Status: with "Start with: Disc", a DVD plays through its own menus.
+
+- `src/core/dvd_nav.c` is the navigation machine: First Play, the VMG and VTS menus and titles, the 16 general and 24 system registers, all seven command groups with their conditional forms, links, jumps, calls and resume, the navigation timer and counter registers. 91 self-checks (`dvdnavtest -t`). `dvdnavtest <iso> <buttons>` traces a disc; on *Mad Max* and *Star Wars* it goes from First Play through the menus (including Star Wars' language menu) to the feature, the menu key, and resume.
+- `src/core/dvd_pci.c` reads the buttons from the navigation packs (highlight information: rectangles, colour schemes, neighbours, auto action, commands). `dvd_spu.c` keeps a menu's 2-bit pixels and draws the highlighted button in its scheme's colours.
+- `dvdplay.c` plays each program chain the machine picks: it reads until a cell with a still time or a command, holds stills, asks the machine what follows, and runs a button's command on ×. ○ calls the disc's menu from a film and resumes from a menu.
+- Seeks now find their VOBU by a binary search on the navigation packs' start times, so they land on the target within a VOBU (before: up to several seconds off, from the sector proportion).
+
+Not done: other angles than the first (Star Wars shows its opening text in one language), parental management and user-operation prohibitions (ignored), random and shuffle playback (played in order), and button groups for 4:3 displays (group 1 is used).
+
+### Phase 6 (original plan text)
 
 DVD menus run on a small virtual machine: program chain pre- and post-commands, cell commands, and button commands, with highlights from the NAV packs. This needs its own research plan, like [../research/umd-menus.md](../research/umd-menus.md). Until then, the title list plays every title, as it does for UMDs.
 
