@@ -57,7 +57,7 @@ static void ycrcb_to_rgb(uint32_t e, uint8_t *rgb)
     rgb[2] = (uint8_t)(b < 0 ? 0 : b > 255 ? 255 : b);
 }
 
-int dvd_spu_decode(const uint8_t *u, uint32_t size, const uint32_t palette[16], dvd_spu *out)
+static int decode(const uint8_t *u, uint32_t size, const uint32_t palette[16], dvd_spu *out, int menu)
 {
     uint32_t dcsq, top = 0, bottom = 0;
     int color[4] = { 0, 1, 2, 3 }, alpha[4] = { 0, 15, 15, 15 };
@@ -148,6 +148,18 @@ int dvd_spu_decode(const uint8_t *u, uint32_t size, const uint32_t palette[16], 
         memcpy(out->rgba + k * 4, lut[idx[k]], 4);
         visible |= lut[idx[k]][3];
     }
+    if (menu) {
+        out->index = idx;
+        for (int i = 0; i < 4; i++) {
+            out->color[i] = (uint8_t)color[i];
+            out->alpha[i] = (uint8_t)alpha[i];
+        }
+        out->x = x1;
+        out->y = y1;
+        out->w = w;
+        out->h = h;
+        return 0;
+    }
     free(idx);
     if (!visible) {
         free(out->rgba);
@@ -173,4 +185,35 @@ int dvd_spu_decode(const uint8_t *u, uint32_t size, const uint32_t palette[16], 
     out->w = cw;
     out->h = ch;
     return 0;
+}
+
+int dvd_spu_decode(const uint8_t *u, uint32_t size, const uint32_t palette[16], dvd_spu *out)
+{
+    return decode(u, size, palette, out, 0);
+}
+
+int dvd_spu_decode_menu(const uint8_t *u, uint32_t size, const uint32_t palette[16], dvd_spu *out)
+{
+    return decode(u, size, palette, out, 1);
+}
+
+void dvd_spu_highlight(dvd_spu *s, const uint32_t palette[16], int x0, int y0, int x1, int y1,
+                       const uint8_t color[4], const uint8_t alpha[4])
+{
+    uint8_t base[4][4], hl[4][4];
+    if (!s->index || !s->rgba)
+        return;
+    for (int i = 0; i < 4; i++) {
+        ycrcb_to_rgb(palette[s->color[i] & 15], base[i]);
+        base[i][3] = (uint8_t)(s->alpha[i] * 17);
+        ycrcb_to_rgb(palette[color[i] & 15], hl[i]);
+        hl[i][3] = (uint8_t)((alpha[i] & 15) * 17);
+    }
+    for (int y = 0; y < s->h; y++)
+        for (int x = 0; x < s->w; x++) {
+            int vx = s->x + x, vy = s->y + y;
+            int in = vx >= x0 && vx <= x1 && vy >= y0 && vy <= y1;
+            size_t k = (size_t)y * (size_t)s->w + (size_t)x;
+            memcpy(s->rgba + k * 4, in ? hl[s->index[k]] : base[s->index[k]], 4);
+        }
 }

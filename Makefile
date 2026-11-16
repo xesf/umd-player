@@ -31,7 +31,7 @@ CORE = src/core/disc_image.c src/core/iso9660.c src/core/udf.c src/core/umdv.c s
        src/core/vtiming.c src/core/deint.c src/core/png.c src/core/canvas.c src/core/font8x8.c src/core/cropdetect.c src/core/sfo.c src/core/icons.c \
        src/core/rco.c src/core/vag.c src/core/vsmx.c src/core/jpeg.c src/core/yuv.c src/core/hash.c \
        src/core/h264dec.c src/core/h264dec_slice.c src/core/h264dec_recon.c src/core/h264dec_deblock.c src/core/h264_cabac_tables.c \
-       src/core/dvd_ifo.c src/core/dvd_spu.c src/core/dvd_lpcm.c src/core/mp2dec.c src/core/mpeg2dec.c src/core/ac3dec.c \
+       src/core/dvd_ifo.c src/core/dvd_nav.c src/core/dvd_spu.c src/core/dvd_pci.c src/core/dvd_lpcm.c src/core/mp2dec.c src/core/mpeg2dec.c src/core/ac3dec.c \
        src/core/dca/dca_core.c src/core/dca/dcadata.c src/core/dca/dcahuff.c src/core/dca/dts.c
 AT3P = $(wildcard src/core/atrac3p/*.c)
 APP = src/app/main.c src/app/player.c src/app/screen.c src/app/osd.c src/app/library.c src/app/resume.c \
