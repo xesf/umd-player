@@ -2,6 +2,7 @@
    the clock, the frames shown, dropped and late, and sound underruns.
      dvdplaytest <iso> <seconds> [title] [<time>:<button>]...
    Buttons as in playtest: up down left right cross circle square triangle l r start select.
+   DVD_START=seconds starts there; DVD_SUB=n picks subtitle stream n (-1 off).
    Exits with 1 if no frame was shown for 3 s while playing (a stall). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,11 @@ int main(int argc, char **argv)
     }
     double seconds = atof(argv[2]);
     int first_button = 3;
-    dvdplay_options opt = {.iso_path = argv[1], .title = -1};
+    dvdplay_options opt = {.iso_path = argv[1], .title = -1, .subtitle = -2};
+    if (getenv("DVD_START"))
+        opt.start = (uint64_t)(atof(getenv("DVD_START")) * 90000);
+    if (getenv("DVD_SUB"))
+        opt.subtitle = atoi(getenv("DVD_SUB"));
     if (argc > 3 && !strchr(argv[3], ':')) {
         opt.title = atoi(argv[3]);
         first_button = 4;
@@ -70,9 +75,9 @@ int main(int argc, char **argv)
             stall = 1;
         }
         if (plat_time_us() - last_report >= 1000000) {
-            printf("%6.1f s  clock %8.2f s  shown %4u (+%3u) dropped %u late %u decoded %u underruns %u  es %u KB pcm %.2f s queued %u\n", t,
+            printf("%6.1f s  clock %8.2f s  shown %4u (+%3u) dropped %u late %u decoded %u underruns %u  es %u KB pcm %.2f s queued %u subs %u\n", t,
                    st.now / 90000.0, st.shown, st.shown - prev.shown, st.dropped, st.late, st.decoded, st.underruns,
-                   st.es_bytes / 1024, st.pcm_frames / 48000.0, st.queued);
+                   st.es_bytes / 1024, st.pcm_frames / 48000.0, st.queued, st.subtitles);
             prev = st;
             last_report = plat_time_us();
         }

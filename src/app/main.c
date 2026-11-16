@@ -59,7 +59,7 @@ int app_init(int argc, char **argv)
         direct.iso_path = current_path;
         direct.resume_key = base_name(current_path);
         if (dvdplay_is_dvd(current_path)) {
-            dvdplay_options d = {.iso_path = current_path, .title = direct.title, .resume_key = direct.resume_key};
+            dvdplay_options d = {.iso_path = current_path, .title = direct.title, .resume_key = direct.resume_key, .subtitle = -2};
             current_dvd = dvdplay_open(&d);
             return current_dvd ? 0 : 1;
         }
@@ -159,7 +159,7 @@ int app_frame(void)
         current_dvd = NULL;
         if (next >= 0) {
             /* L or R: another title of the same DVD */
-            dvdplay_options d = {.iso_path = current_path, .title = next, .resume_key = base_name(current_path)};
+            dvdplay_options d = {.iso_path = current_path, .title = next, .resume_key = base_name(current_path), .subtitle = -2};
             present_black();
             if ((current_dvd = dvdplay_open(&d)) != NULL)
                 return 1;
@@ -207,7 +207,7 @@ int app_frame(void)
         present_black();             /* until the movie's first frame */
         intro_count = intro_next = 0;
         if (library_is_dvd(lib, pick)) {
-            dvdplay_options d = {.iso_path = current_path, .title = -1, .resume_key = opt.resume_key};
+            dvdplay_options d = {.iso_path = current_path, .title = -1, .resume_key = opt.resume_key, .subtitle = -2};
             if ((current_dvd = dvdplay_open(&d)) == NULL) {
                 plat_log("cannot play %s\n", opt.iso_path);
                 library_notice(lib, "Cannot play this DVD image: see log.txt");

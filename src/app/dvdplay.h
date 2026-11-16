@@ -22,6 +22,8 @@ typedef struct dvdplay_options {
     const char *iso_path;
     int title;                /* index into the disc's titles, -1 for the longest */
     const char *resume_key;   /* remember the position under this name, or NULL */
+    uint64_t start;           /* 90 kHz title time to start at, 0 for the start or the resume point */
+    int subtitle;             /* logical subtitle stream, -1 for off, -2 for the settings' choice */
 } dvdplay_options;
 
 /* NULL when the image is not DVD-Video or cannot be played. */
@@ -39,7 +41,8 @@ int dvdplay_is_dvd(const char *iso_path);
 typedef struct dvdplay_stats {
     uint64_t now;             /* the clock, 90 kHz title time */
     uint32_t shown, dropped, late, decoded, underruns;
-    uint32_t es_bytes, pcm_frames, queued;   /* compressed video, sound and frames waiting */
+    uint32_t es_bytes, pcm_frames, queued;
+    uint32_t subtitles;       /* subtitle pictures decoded */   /* compressed video, sound and frames waiting */
     int title, titles;
 } dvdplay_stats;
 void dvdplay_get_stats(const dvdplay *p, dvdplay_stats *out);
