@@ -29,6 +29,6 @@ typedef struct dvd_hli {
 
 /* Parses the PCI of a navigation pack sector. Returns 1 with *out when the pack has highlight
    information (status != 0), 0 when it has none, -1 when the sector is not a navigation pack. */
-int dvd_pci_parse(const uint8_t sector[2048], dvd_hli *out);
+int dvd_pci_parse(const uint8_t *sector, dvd_hli *out);   /* one 2048-byte sector */
 
 #endif
