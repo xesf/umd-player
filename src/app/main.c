@@ -9,6 +9,7 @@
 #include "../core/disc_image.h"
 #include "../platform/platform.h"
 #include "disc.h"
+#include "dvdplay.h"
 #include "intro.h"
 #include "resume.h"
 #include "settings.h"
@@ -18,6 +19,7 @@
 
 static library *lib;
 static player *current;
+static dvdplay *current_dvd;  /* a DVD title playing instead of a UMD title */
 static disc *current_disc;    /* "Start with: Disc" on a disc with menus */
 static char current_path[512];
 static player_options direct = {.title = -1, .audio = -1};
@@ -56,6 +58,11 @@ int app_init(int argc, char **argv)
         snprintf(current_path, sizeof(current_path), "%.511s", path);
         direct.iso_path = current_path;
         direct.resume_key = base_name(current_path);
+        if (dvdplay_is_dvd(current_path)) {
+            dvdplay_options d = {.iso_path = current_path, .title = direct.title, .resume_key = direct.resume_key};
+            current_dvd = dvdplay_open(&d);
+            return current_dvd ? 0 : 1;
+        }
         current = player_open(&direct);
         return current ? 0 : 1;
     }
@@ -138,10 +145,26 @@ int app_frame(void)
     if (manual_update(pressed))
         return 1;
     /* The manual: F1, or Start in the library (the Vita has no F1). */
-    if (lib && !current && !current_disc && (pressed & (PLAT_BTN_HELP | PLAT_BTN_START))) {
+    if (lib && !current && !current_disc && !current_dvd && (pressed & (PLAT_BTN_HELP | PLAT_BTN_START))) {
         library_suspend(lib);
         manual_open(plat_keyboard_ui());
         return 1;
+    }
+    if (current_dvd) {
+        int next;
+        if (dvdplay_update(current_dvd, pressed))
+            return 1;
+        next = dvdplay_next_title(current_dvd);
+        dvdplay_close(current_dvd);
+        current_dvd = NULL;
+        if (next >= 0) {
+            /* L or R: another title of the same DVD */
+            dvdplay_options d = {.iso_path = current_path, .title = next, .resume_key = base_name(current_path)};
+            present_black();
+            if ((current_dvd = dvdplay_open(&d)) != NULL)
+                return 1;
+        }
+        return lib != NULL;
     }
     if (current_disc) {
         if (disc_update(current_disc, pressed))
@@ -183,6 +206,14 @@ int app_frame(void)
         library_suspend(lib);
         present_black();             /* until the movie's first frame */
         intro_count = intro_next = 0;
+        if (library_is_dvd(lib, pick)) {
+            dvdplay_options d = {.iso_path = current_path, .title = -1, .resume_key = opt.resume_key};
+            if ((current_dvd = dvdplay_open(&d)) == NULL) {
+                plat_log("cannot play %s\n", opt.iso_path);
+                library_notice(lib, "Cannot play this DVD image: see log.txt");
+            }
+            return 1;
+        }
         /* "Start with: Disc": the disc's own menus, or without them its intro titles. */
         if ((settings_get()->start_disc || library_interactive(lib, pick)) && (current_disc = disc_open(current_path)) != NULL)
             return 1;
@@ -202,6 +233,8 @@ int app_frame(void)
 
 void app_shutdown(void)
 {
+    dvdplay_close(current_dvd);
+    current_dvd = NULL;
     disc_close(current_disc);
     current_disc = NULL;
     player_close(current);

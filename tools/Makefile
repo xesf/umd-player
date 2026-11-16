@@ -4,7 +4,7 @@ CFLAGS ?= -std=c99 -O2 -g -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L -D_
 CORE = ../src/core
 BIN = ../build/host
 
-TOOLS = $(BIN)/umdinfo $(BIN)/umddemux $(BIN)/at3pdec $(BIN)/pngdec $(BIN)/playtest $(BIN)/imgcmp $(BIN)/menutest $(BIN)/h264dectest $(BIN)/dvdinfo $(BIN)/mpeg2dectest $(BIN)/ac3dectest
+TOOLS = $(BIN)/umdinfo $(BIN)/umddemux $(BIN)/at3pdec $(BIN)/pngdec $(BIN)/playtest $(BIN)/imgcmp $(BIN)/menutest $(BIN)/h264dectest $(BIN)/dvdinfo $(BIN)/mpeg2dectest $(BIN)/ac3dectest $(BIN)/dvdplaytest
 AT3P = $(wildcard $(CORE)/atrac3p/*.c)
 # The FFmpeg-derived files keep upstream's style; silence the warnings it triggers.
 AT3P_CFLAGS = -Wno-pointer-sign -Wno-unused-parameter -Wno-sign-compare -Wno-shift-op-parentheses -Wno-parentheses
@@ -46,11 +46,18 @@ $(BIN)/pngdec: pngdec.c $(CORE)/png.c $(CORE)/jpeg.c | $(BIN)
 
 PLAYER_CORE = $(CORE)/disc_image.c $(CORE)/iso9660.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c $(CORE)/demux.c $(CORE)/h264.c $(CORE)/vtiming.c \
               $(CORE)/png.c $(CORE)/canvas.c $(CORE)/font8x8.c $(CORE)/cropdetect.c $(CORE)/sfo.c $(CORE)/icons.c \
-              $(CORE)/rco.c $(CORE)/vag.c $(CORE)/vsmx.c $(CORE)/jpeg.c $(CORE)/yuv.c $(CORE)/hash.c $(H264DEC)
-$(BIN)/playtest: playtest.c ../src/app/main.c ../src/app/library.c ../src/app/backdrop.c ../src/app/backdrop_png.c ../src/app/manual.c ../src/app/manual_png.c ../src/app/settings.c ../src/app/intro.c ../src/app/disc.c ../src/app/menu.c ../src/app/sfx.c ../src/app/player.c ../src/app/screen.c ../src/app/osd.c ../src/app/resume.c ../src/app/infosheet.c ../src/platform/null/null_platform.c \
+              $(CORE)/rco.c $(CORE)/vag.c $(CORE)/vsmx.c $(CORE)/jpeg.c $(CORE)/yuv.c $(CORE)/hash.c $(H264DEC) \
+              $(CORE)/dvd_ifo.c $(CORE)/mpeg2dec.c $(CORE)/ac3dec.c
+$(BIN)/playtest: playtest.c ../src/app/main.c ../src/app/library.c ../src/app/backdrop.c ../src/app/backdrop_png.c ../src/app/manual.c ../src/app/manual_png.c ../src/app/settings.c ../src/app/intro.c ../src/app/disc.c ../src/app/menu.c ../src/app/sfx.c ../src/app/player.c ../src/app/screen.c ../src/app/osd.c ../src/app/resume.c ../src/app/infosheet.c ../src/app/dvdplay.c ../src/platform/null/null_platform.c \
                  $(PLAYER_CORE) $(AT3P) $(wildcard ../src/app/*.h ../src/core/*.h) | $(BIN)
-	$(CC) $(CFLAGS) $(AT3P_CFLAGS) -o $@ playtest.c ../src/app/main.c ../src/app/library.c ../src/app/backdrop.c ../src/app/backdrop_png.c ../src/app/manual.c ../src/app/manual_png.c ../src/app/settings.c ../src/app/intro.c ../src/app/disc.c ../src/app/menu.c ../src/app/sfx.c ../src/app/player.c ../src/app/screen.c ../src/app/osd.c ../src/app/resume.c ../src/app/infosheet.c \
+	$(CC) $(CFLAGS) $(AT3P_CFLAGS) -o $@ playtest.c ../src/app/main.c ../src/app/library.c ../src/app/backdrop.c ../src/app/backdrop_png.c ../src/app/manual.c ../src/app/manual_png.c ../src/app/settings.c ../src/app/intro.c ../src/app/disc.c ../src/app/menu.c ../src/app/sfx.c ../src/app/player.c ../src/app/screen.c ../src/app/osd.c ../src/app/resume.c ../src/app/infosheet.c ../src/app/dvdplay.c \
 	    ../src/platform/null/null_platform.c $(PLAYER_CORE) $(AT3P) -lm -lpthread
+
+DVDPLAY_SRC = dvdplaytest.c ../src/app/dvdplay.c ../src/app/osd.c ../src/app/screen.c ../src/app/resume.c ../src/app/settings.c \
+              ../src/platform/null/null_platform.c $(CORE)/disc_image.c $(CORE)/iso9660.c $(CORE)/dvd_ifo.c $(CORE)/mpeg_ps.c \
+              $(CORE)/mpeg2dec.c $(CORE)/ac3dec.c $(CORE)/canvas.c $(CORE)/font8x8.c $(CORE)/icons.c $(CORE)/png.c $(CORE)/cropdetect.c
+$(BIN)/dvdplaytest: $(DVDPLAY_SRC) $(wildcard ../src/app/*.h ../src/core/*.h) | $(BIN)
+	$(CC) $(CFLAGS) -o $@ $(DVDPLAY_SRC) -lm -lpthread
 
 $(BIN):
 	mkdir -p $@

@@ -166,6 +166,7 @@ static int add_pgc(dvd_title *t, const ifo *f, uint32_t pgc, cellmap *m)
         d->ms = dvd_bcd_time_ms(c + 4, NULL);
         d->first = be32(c + 8);
         d->last_vobu = be32(c + 0x10);
+        d->interleaved = c[0] >> 2 & 1;
         d->last = be32(c + 0x14);
     }
     m->keep[ncells] = t->ncells;

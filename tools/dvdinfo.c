@@ -118,6 +118,15 @@ int main(int argc, char **argv)
             printf(" ");
             print_time(t->chapter_ms[c]);
         }
+        int il = 0;
+        for (int c = 0; c < t->ncells; c++)
+            il += t->cells[c].interleaved;
+        if (il) {
+            printf("\n  interleaved cells:");
+            for (int c = 0; c < t->ncells; c++)
+                if (t->cells[c].interleaved)
+                    printf(" %d", c + 1);
+        }
         printf("\n  streams:");
         for (int a = 0; a < DVD_MAX_AUDIO; a++)
             if (t->audio_id[a] >= 0)

@@ -1,0 +1,1132 @@
+/* dvdplay: plays one title of a DVD-Video image. See dvdplay.h for the threads. */
+#include "dvdplay.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../core/ac3dec.h"
+#include "../core/canvas.h"
+#include "../core/dvd_ifo.h"
+#include "../core/icons.h"
+#include "../core/iso9660.h"
+#include "../core/mpeg2dec.h"
+#include "../core/mpeg_ps.h"
+#include "../platform/platform.h"
+#include "osd.h"
+#include "resume.h"
+#include "screen.h"
+
+#define PCM_FRAMES   (48000 * 2)        /* 2 s of decoded sound */
+#define VQ_MAX       6                  /* decoded frames waiting for display */
+#define ES_MAX_BYTES (6u << 20)         /* compressed video queued, several seconds */
+#define READ_SECTORS 16
+#define WORKERS      3                  /* slice threads, the video thread included */
+#define TOAST_US     2000000
+#define BAR_US       3000000
+#define SEEK_STEP    (10 * 90000)
+#define NO_PTS       UINT64_MAX
+#define UI_W         960
+#define UI_H         544
+
+/* ---- worker pool for the MPEG-2 slices ---- */
+
+typedef struct pool {
+    plat_mutex *m;
+    plat_cond *go, *done;
+    plat_thread *t[WORKERS];
+    int n, gen, left, count, quit;
+    mpeg2dec_job job;
+    void *arg;
+} pool;
+
+typedef struct worker_arg { pool *p; int k; } worker_arg;
+static worker_arg worker_args[WORKERS];
+
+static void pool_worker(void *user)
+{
+    worker_arg *a = user;
+    pool *p = a->p;
+    int seen = 0;
+    for (;;) {
+        plat_mutex_lock(p->m);
+        while (p->gen == seen && !p->quit)
+            plat_cond_wait(p->go, p->m);
+        if (p->quit) {
+            plat_mutex_unlock(p->m);
+            return;
+        }
+        seen = p->gen;
+        int run = a->k < p->count;
+        plat_mutex_unlock(p->m);
+        if (run)
+            p->job(p->arg, a->k);
+        plat_mutex_lock(p->m);
+        if (--p->left == 0)
+            plat_cond_broadcast(p->done);
+        plat_mutex_unlock(p->m);
+    }
+}
+
+static void pool_exec(void *user, mpeg2dec_job job, void *arg, int count)
+{
+    pool *p = user;
+    plat_mutex_lock(p->m);
+    p->job = job;
+    p->arg = arg;
+    p->count = count;
+    p->left = p->n - 1;
+    p->gen++;
+    plat_cond_broadcast(p->go);
+    plat_mutex_unlock(p->m);
+    job(arg, 0);
+    plat_mutex_lock(p->m);
+    while (p->left > 0)
+        plat_cond_wait(p->done, p->m);
+    plat_mutex_unlock(p->m);
+}
+
+static int pool_start(pool *p)
+{
+    p->m = plat_mutex_create();
+    p->go = plat_cond_create();
+    p->done = plat_cond_create();
+    if (!p->m || !p->go || !p->done)
+        return -1;
+    p->n = 1;
+    for (int k = 1; k < WORKERS; k++) {
+        worker_args[k].p = p;
+        worker_args[k].k = k;
+        if (!(p->t[k] = plat_thread_start(pool_worker, &worker_args[k], "mpeg2 slices")))
+            break;
+        p->n++;
+    }
+    return 0;
+}
+
+static void pool_stop(pool *p)
+{
+    if (!p->m)
+        return;
+    plat_mutex_lock(p->m);
+    p->quit = 1;
+    plat_cond_broadcast(p->go);
+    plat_mutex_unlock(p->m);
+    for (int k = 1; k < WORKERS; k++)
+        plat_thread_join(p->t[k]);
+    plat_cond_destroy(p->go);
+    plat_cond_destroy(p->done);
+    plat_mutex_destroy(p->m);
+}
+
+/* ---- the player ---- */
+
+typedef struct es_pkt {
+    struct es_pkt *next;
+    uint64_t pts;
+    uint32_t size;
+    uint8_t data[];
+} es_pkt;
+
+struct dvdplay {
+    umd_source src;
+    iso_volume vol;
+    dvd_disc disc;
+    int ti;
+    const dvd_title *t;
+    const dvd_vts *vts;
+    uint64_t *cell_start;       /* title time of each cell, 90 kHz */
+    uint64_t length;
+    char key[128], name[64];
+    int sar_w, sar_h;
+
+    plat_mutex *lock;
+    plat_cond *cond;
+    plat_thread *reader, *vthread;
+    volatile int quit;
+    pool pool;
+
+    /* seeking: main sets target and bumps gen; the threads restart from it */
+    uint32_t gen;
+    uint64_t target;
+
+    /* compressed video: reader -> video thread */
+    es_pkt *es_head, *es_tail;
+    uint32_t es_bytes, es_count;
+    int eof;                    /* the reader passed the title's last sector */
+    int video_done;             /* the video thread decoded everything after eof */
+
+    /* decoded frames: video thread -> main */
+    struct { plat_frame *f; uint64_t pts; int interlaced; } vq[VQ_MAX];
+    int vq_n;
+    int video_w, video_h;
+
+    /* sound: reader -> audio callback */
+    int audio_index;            /* logical stream, -1 for none */
+    int16_t *pcm;
+    uint32_t pcm_read, pcm_count;
+    int pcm_timeline;           /* pcm_start_pts is set */
+    uint64_t pcm_start_pts;     /* time of the first sample after the last seek */
+    uint64_t pcm_written;       /* samples written since then */
+    uint64_t silence;           /* samples the callback filled with silence since then */
+    uint64_t played_base;       /* plat_audio_played() at the last seek */
+    int audio_go;               /* the callback may play */
+    int audio_ended;            /* the title's sound is over: the clock goes on by the wall clock */
+    uint64_t last_clock;
+    int has_audio;
+
+    /* main thread */
+    plat_frame *shown;
+    uint64_t shown_pts;
+    int shown_interlaced;
+    int started;                /* a picture is out since the last seek */
+    int paused, leave, next_title, finished;
+    uint64_t wall_base_us, wall_base_pts;
+    screen_mode mode;
+    canvas ui;
+    osd_view osd_drawn;
+    int osd_valid;
+    uint32_t osd_id;
+    plat_present_info present;
+    int dirty;
+    char toast[64];
+    icon_id toast_icon;
+    uint64_t toast_until, bar_until, last_awake;
+    dvdplay_stats stats;
+};
+
+static void toast(dvdplay *p, icon_id icon, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(p->toast, sizeof p->toast, fmt, ap);
+    va_end(ap);
+    plat_log("%s\n", p->toast);
+    p->toast_icon = icon;
+    p->toast_until = plat_time_us() + TOAST_US;
+}
+
+/* ---- reader thread ---- */
+
+typedef struct reader_state {
+    ac3dec *ac3;
+    uint8_t abuf[16384];
+    uint32_t alen;
+    struct { uint32_t at; uint64_t pts; } apts[16];   /* frames that start at abuf offsets */
+    int apts_n;
+    uint64_t next_apts;
+    float l[AC3_FRAME_SAMPLES], r[AC3_FRAME_SAMPLES];
+    float ch[AC3_MAX_CHANNELS][AC3_FRAME_SAMPLES];
+    int16_t s16[AC3_FRAME_SAMPLES * 2];
+} reader_state;
+
+static int sector_read(dvdplay *p, uint32_t lba, uint32_t n, uint8_t *dst)
+{
+    return p->src.read_sectors(p->src.user, lba, n, dst);
+}
+
+/* The VOBU start time from a navigation pack (the PCI packet), or NO_PTS. */
+static uint64_t nav_start(const uint8_t *s)
+{
+    uint32_t q;
+    if (memcmp(s, "\0\0\1\xBA", 4) != 0)
+        return NO_PTS;
+    q = 14 + (s[13] & 7);
+    if (memcmp(s + q, "\0\0\1\xBB", 4) == 0)
+        q += 6 + (uint32_t)(s[q + 4] << 8 | s[q + 5]);
+    if (q + 0x20 > UMD_SECTOR_SIZE || memcmp(s + q, "\0\0\1\xBF", 4) != 0 || s[q + 6] != 0)
+        return NO_PTS;
+    const uint8_t *pci = s + q + 7;
+    return (uint64_t)pci[12] << 24 | (uint64_t)pci[13] << 16 | (uint64_t)pci[14] << 8 | pci[15];
+}
+
+/* The interleaved unit a navigation pack starts (its DSI packet, sml_pbi): the unit's last
+   sector and the start of the angle's next unit, relative to the pack. Returns 0 when the pack
+   is not in an interleaved unit. */
+static int nav_ilvu(const uint8_t *s, uint32_t *end_rel, uint32_t *next_rel)
+{
+    uint32_t q = 0;
+    ps_packet pk;
+    while (q < UMD_SECTOR_SIZE && ps_next(s, UMD_SECTOR_SIZE, &q, &pk) == PS_OK) {
+        if (pk.stream_id != PS_STREAM_PRIVATE2 || pk.size < 0x30 || pk.data[0] != 1)
+            continue;
+        const uint8_t *dsi = pk.data + 1;
+        if (!(dsi[0x20] & 0x40))
+            return 0;
+        *end_rel = (uint32_t)dsi[0x22] << 24 | (uint32_t)dsi[0x23] << 16 | (uint32_t)dsi[0x24] << 8 | dsi[0x25];
+        *next_rel = (uint32_t)dsi[0x26] << 24 | (uint32_t)dsi[0x27] << 16 | (uint32_t)dsi[0x28] << 8 | dsi[0x29];
+        return 1;
+    }
+    return 0;
+}
+
+/* Writes one decoded AC-3 frame to the ring, keeping the ring's timeline continuous: small gaps
+   become silence and overlaps are dropped. Called with the lock held. */
+static void pcm_put(dvdplay *p, const int16_t *s, uint32_t n, uint64_t pts)
+{
+    if (!p->pcm_timeline) {
+        p->pcm_timeline = 1;
+        p->pcm_start_pts = pts;
+        p->pcm_written = 0;
+    }
+    int64_t expect = (int64_t)(p->pcm_start_pts + p->pcm_written * 15 / 8);
+    int64_t diff = (int64_t)pts - expect;
+    uint32_t skip = 0, pad = 0;
+    if (diff > 2880 && diff < 90000)
+        pad = (uint32_t)(diff * 8 / 15);
+    else if (diff < -2880 && diff > -90000)
+        skip = (uint32_t)(-diff * 8 / 15);
+    if (skip >= n)
+        return;
+    for (uint32_t i = 0; i < pad + n - skip && p->pcm_count < PCM_FRAMES; i++) {
+        uint32_t w = (p->pcm_read + p->pcm_count) % PCM_FRAMES;
+        const int16_t *v = i < pad ? NULL : s + (i - pad + skip) * 2;
+        p->pcm[w * 2] = v ? v[0] : 0;
+        p->pcm[w * 2 + 1] = v ? v[1] : 0;
+        p->pcm_count++;
+        p->pcm_written++;
+    }
+}
+
+static void audio_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t n, uint64_t pts, uint32_t first)
+{
+    if (rs->alen + n > sizeof rs->abuf)
+        rs->alen = rs->apts_n = 0;            /* lost sync: start again */
+    if (pts != NO_PTS && rs->apts_n < 16) {
+        rs->apts[rs->apts_n].at = rs->alen + first;
+        rs->apts[rs->apts_n].pts = pts;
+        rs->apts_n++;
+    }
+    memcpy(rs->abuf + rs->alen, d, n);
+    rs->alen += n;
+
+    uint32_t pos = 0;
+    for (;;) {
+        ac3_info info;
+        while (pos + 7 <= rs->alen && ac3_parse_info(rs->abuf + pos, rs->alen - pos, &info) < 0)
+            pos++;
+        if (pos + 7 > rs->alen || pos + info.frame_size > rs->alen)
+            break;
+        uint64_t fpts = rs->next_apts;
+        for (int k = 0; k < rs->apts_n; k++)
+            if (rs->apts[k].at <= pos)
+                fpts = rs->apts[k].pts;
+        int keep = 0;
+        for (int k = 0; k < rs->apts_n; k++)
+            if (rs->apts[k].at > pos)
+                rs->apts[keep++] = rs->apts[k];
+        rs->apts_n = keep;
+        float *out[AC3_MAX_CHANNELS];
+        for (int c = 0; c < AC3_MAX_CHANNELS; c++)
+            out[c] = rs->ch[c];
+        if (ac3dec_decode(rs->ac3, rs->abuf + pos, info.frame_size, out) >= 0 && fpts != NO_PTS) {
+            ac3dec_downmix(rs->ac3, out, rs->l, rs->r);
+            for (int i = 0; i < AC3_FRAME_SAMPLES; i++) {
+                float a = rs->l[i] * 32768.0f, b = rs->r[i] * 32768.0f;
+                rs->s16[2 * i] = (int16_t)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
+                rs->s16[2 * i + 1] = (int16_t)(b > 32767 ? 32767 : b < -32768 ? -32768 : b);
+            }
+            plat_mutex_lock(p->lock);
+            if (fpts + 2880 >= p->target)
+                pcm_put(p, rs->s16, AC3_FRAME_SAMPLES, fpts);
+            plat_mutex_unlock(p->lock);
+        }
+        if (fpts != NO_PTS)
+            rs->next_apts = fpts + 2880;
+        pos += info.frame_size;
+    }
+    memmove(rs->abuf, rs->abuf + pos, rs->alen - pos);
+    rs->alen -= pos;
+    for (int k = 0; k < rs->apts_n; k++)
+        rs->apts[k].at -= pos;
+}
+
+/* Cell and sector where title time t is: proportional inside the cell, then forward to the
+   next VOBU (a navigation pack), where an I picture starts. */
+static void locate(dvdplay *p, uint64_t t, int *cell, uint32_t *sector)
+{
+    int c = 0;
+    while (c + 1 < p->t->ncells && p->cell_start[c + 1] <= t)
+        c++;
+    const dvd_cell *cl = &p->t->cells[c];
+    uint64_t len = (uint64_t)cl->ms * 90, into = t > p->cell_start[c] ? t - p->cell_start[c] : 0;
+    uint32_t s = cl->first;
+    /* An interleaved cell (an angle block) starts from its first unit: a sector found by
+       proportion could belong to another angle. */
+    if (len && into < len && !cl->interleaved)
+        s = cl->first + (uint32_t)((uint64_t)(cl->last_vobu - cl->first) * into / len);
+    uint8_t buf[UMD_SECTOR_SIZE];
+    for (uint32_t k = s; k <= cl->last_vobu; k++)
+        if (sector_read(p, dvd_sector(&p->disc, p->t, k), 1, buf) == 0 && nav_start(buf) != NO_PTS) {
+            s = k;
+            break;
+        }
+    *cell = c;
+    *sector = s;
+}
+
+static void clear_queues(dvdplay *p)
+{
+    while (p->es_head) {
+        es_pkt *n = p->es_head->next;
+        free(p->es_head);
+        p->es_head = n;
+    }
+    p->es_tail = NULL;
+    p->es_bytes = p->es_count = 0;
+    p->pcm_read = p->pcm_count = 0;
+    p->pcm_timeline = 0;
+    p->silence = 0;
+    p->audio_go = 0;
+    p->eof = 0;
+    p->video_done = 0;
+}
+
+static void reader_main(void *user)
+{
+    dvdplay *p = user;
+    reader_state *rs = calloc(1, sizeof *rs);
+    uint8_t *buf = malloc(READ_SECTORS * UMD_SECTOR_SIZE);
+    uint32_t gen = 0;
+    int cell = 0, audio_id = -1;
+    uint32_t sector = 0, ilvu_end = UINT32_MAX, ilvu_next = UINT32_MAX;
+    int64_t offset = 0;
+
+    if (!rs || !buf || !(rs->ac3 = ac3dec_open()))
+        goto out;
+    plat_mutex_lock(p->lock);
+    gen = p->gen - 1;           /* start with a "seek" to the target */
+    for (;;) {
+        if (p->quit)
+            break;
+        if (gen != p->gen) {
+            gen = p->gen;
+            uint64_t target = p->target;
+            audio_id = p->audio_index >= 0 ? p->t->audio_id[p->audio_index] : -1;
+            clear_queues(p);
+            plat_cond_broadcast(p->cond);
+            plat_mutex_unlock(p->lock);
+            locate(p, target, &cell, &sector);
+            ilvu_end = ilvu_next = UINT32_MAX;
+            rs->alen = 0;
+            rs->apts_n = 0;
+            rs->next_apts = NO_PTS;
+            /* The cell's clock: its first VOBU starts at the cell's place on the title timeline. */
+            uint8_t s[UMD_SECTOR_SIZE];
+            uint64_t s_ptm = NO_PTS;
+            if (sector_read(p, dvd_sector(&p->disc, p->t, p->t->cells[cell].first), 1, s) == 0)
+                s_ptm = nav_start(s);
+            offset = s_ptm == NO_PTS ? 0 : (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
+            plat_mutex_lock(p->lock);
+            continue;
+        }
+        if (p->eof || p->es_bytes > ES_MAX_BYTES || (p->has_audio && p->pcm_count > PCM_FRAMES - 3 * AC3_FRAME_SAMPLES)) {
+            plat_cond_wait(p->cond, p->lock);
+            continue;
+        }
+        plat_mutex_unlock(p->lock);
+
+        const dvd_cell *cl = &p->t->cells[cell];
+        uint32_t n = cl->last + 1 - sector;
+        if (n > READ_SECTORS)
+            n = READ_SECTORS;
+        if (cl->interleaved && ilvu_end != UINT32_MAX && ilvu_end >= sector && ilvu_end + 1 - sector < n)
+            n = ilvu_end + 1 - sector;
+        uint32_t jump = UINT32_MAX;     /* the next sector to read when a unit ends in this chunk */
+        if (sector_read(p, dvd_sector(&p->disc, p->t, sector), n, buf) < 0)
+            n = 0;
+        for (uint32_t k = 0; k < n; k++) {
+            const uint8_t *s = buf + k * UMD_SECTOR_SIZE;
+            uint32_t pos = 0;
+            ps_packet pk;
+            if (sector + k == cl->first) {
+                uint64_t s_ptm = nav_start(s);
+                if (s_ptm != NO_PTS)
+                    offset = (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
+            }
+            if (cl->interleaved) {
+                uint32_t e, nx;
+                if (nav_start(s) != NO_PTS && nav_ilvu(s, &e, &nx)) {
+                    ilvu_end = sector + k + e;
+                    ilvu_next = nx == 0x7FFFFFFF || nx == 0 ? UINT32_MAX : sector + k + nx;
+                }
+            }
+            while (pos < UMD_SECTOR_SIZE && ps_next(s, UMD_SECTOR_SIZE, &pos, &pk) == PS_OK) {
+                uint64_t pts = pk.pts == PS_NO_TS ? NO_PTS : (uint64_t)((int64_t)pk.pts + offset);
+                if (pk.pts != PS_NO_TS && (int64_t)pk.pts + offset < 0)
+                    pts = 0;
+                if (pk.stream_id == PS_STREAM_VIDEO0 && pk.size > 0) {
+                    es_pkt *e = malloc(sizeof *e + pk.size);
+                    if (!e)
+                        continue;
+                    e->next = NULL;
+                    e->pts = pts;
+                    e->size = pk.size;
+                    memcpy(e->data, pk.data, pk.size);
+                    plat_mutex_lock(p->lock);
+                    if (gen == p->gen) {
+                        if (p->es_tail)
+                            p->es_tail->next = e;
+                        else
+                            p->es_head = e;
+                        p->es_tail = e;
+                        p->es_bytes += pk.size;
+                        p->es_count++;
+                        plat_cond_broadcast(p->cond);
+                        e = NULL;
+                    }
+                    plat_mutex_unlock(p->lock);
+                    free(e);
+                } else if (pk.stream_id == PS_STREAM_PRIVATE1 && audio_id >= 0x80 && audio_id < 0x88 &&
+                           pk.sub_id == audio_id && pk.size > 4) {
+                    /* sub ID, frame count, offset of the first frame after these 4 bytes, plus 1 */
+                    uint32_t first = (uint32_t)(pk.data[2] << 8 | pk.data[3]);
+                    audio_bytes(p, rs, pk.data + 4, pk.size - 4, pts, first ? first - 1 : 0);
+                }
+            }
+            if (cl->interleaved && sector + k == ilvu_end) {
+                /* the end of this angle's unit: the next one follows the other angles' units */
+                jump = ilvu_next != UINT32_MAX && ilvu_next <= cl->last ? ilvu_next : cl->last + 1;
+                ilvu_end = UINT32_MAX;
+                break;
+            }
+        }
+        sector = jump != UINT32_MAX ? jump : sector + n;
+        plat_mutex_lock(p->lock);
+        if (gen != p->gen)
+            continue;
+        if (n == 0 || sector > cl->last) {
+            if (cell + 1 < p->t->ncells) {
+                cell++;
+                sector = p->t->cells[cell].first;
+                ilvu_end = ilvu_next = UINT32_MAX;
+            } else {
+                p->eof = 1;
+                plat_cond_broadcast(p->cond);
+            }
+        }
+    }
+    plat_mutex_unlock(p->lock);
+out:
+    if (rs)
+        ac3dec_close(rs->ac3);
+    free(rs);
+    free(buf);
+}
+
+/* ---- video thread ---- */
+
+static void video_main(void *user)
+{
+    dvdplay *p = user;
+    mpeg2dec *dec = mpeg2dec_open();
+    uint32_t gen = 0;
+    uint64_t next_pts = NO_PTS;
+    int flushed = 0;
+
+    if (!dec)
+        return;
+    if (p->pool.n > 1)
+        mpeg2dec_set_threads(dec, pool_exec, &p->pool, p->pool.n);
+    plat_mutex_lock(p->lock);
+    gen = p->gen;
+    while (!p->quit) {
+        if (gen != p->gen) {
+            gen = p->gen;
+            plat_mutex_unlock(p->lock);
+            mpeg2dec_reset(dec);
+            next_pts = NO_PTS;
+            flushed = 0;
+            plat_mutex_lock(p->lock);
+            continue;
+        }
+        es_pkt *e = p->es_head;
+        if (!e) {
+            if (p->eof && !flushed) {
+                flushed = 1;
+                plat_mutex_unlock(p->lock);
+                mpeg2dec_flush(dec);
+                plat_mutex_lock(p->lock);
+                /* fall through to take the last frames */
+            } else {
+                if (p->eof && flushed && !p->video_done) {
+                    p->video_done = 1;
+                    plat_cond_broadcast(p->cond);
+                }
+                plat_cond_wait(p->cond, p->lock);
+                continue;
+            }
+        } else {
+            p->es_head = e->next;
+            if (!p->es_head)
+                p->es_tail = NULL;
+            p->es_bytes -= e->size;
+            p->es_count--;
+            plat_cond_broadcast(p->cond);     /* room for the reader */
+            plat_mutex_unlock(p->lock);
+            if (mpeg2dec_feed(dec, e->data, e->size, e->pts == NO_PTS ? MPEG2_NO_PTS : e->pts) < 0) {
+                static int logs;
+                if (logs++ < 10)
+                    plat_log("MPEG-2: %s\n", mpeg2dec_error(dec));
+            }
+            free(e);
+            plat_mutex_lock(p->lock);
+        }
+
+        mpeg2dec_frame fr;
+        plat_mutex_unlock(p->lock);
+        while (mpeg2dec_output(dec, &fr)) {
+            int dur = fr.frame_rate_code == 3 ? 3600 : fr.frame_rate_code == 4 ? 3003 : fr.frame_rate_code == 5 ? 3000 : 3600;
+            uint64_t pts = fr.pts != MPEG2_NO_PTS ? fr.pts : next_pts;
+            if (pts == NO_PTS)
+                continue;                      /* before the first time stamp after a seek */
+            next_pts = pts + (uint64_t)(fr.repeat_first_field ? dur * 3 / 2 : dur);
+            plat_mutex_lock(p->lock);
+            p->stats.decoded++;
+            if (gen != p->gen || pts + (uint64_t)dur < p->target) {
+                plat_mutex_unlock(p->lock);
+                continue;                      /* a seek came, or the picture is before its target */
+            }
+            while (p->vq_n >= VQ_MAX && gen == p->gen && !p->quit)
+                plat_cond_wait(p->cond, p->lock);
+            plat_mutex_unlock(p->lock);
+            if (gen != p->gen || p->quit)
+                continue;
+            plat_frame *f = NULL;
+            for (int tries = 0; !f && tries < 200 && !p->quit; tries++) {
+                f = plat_frame_from_yuv(fr.plane, fr.stride, fr.width, fr.height);
+                if (!f) {
+                    plat_mutex_lock(p->lock);
+                    plat_cond_wait(p->cond, p->lock);   /* a frame comes free when one is shown */
+                    plat_mutex_unlock(p->lock);
+                }
+            }
+            plat_mutex_lock(p->lock);
+            if (f && gen == p->gen && p->vq_n < VQ_MAX) {
+                p->vq[p->vq_n].f = f;
+                p->vq[p->vq_n].pts = pts;
+                p->vq[p->vq_n].interlaced = fr.interlaced;
+                p->vq_n++;
+                p->video_w = fr.width;
+                p->video_h = fr.height;
+                if (fr.aspect == 3 || fr.aspect == 2) {
+                    int dw = fr.aspect == 3 ? 16 : 4, dh = fr.aspect == 3 ? 9 : 3;
+                    p->sar_w = dw * fr.height;
+                    p->sar_h = dh * fr.width;
+                }
+                plat_cond_broadcast(p->cond);
+                f = NULL;
+            }
+            plat_mutex_unlock(p->lock);
+            plat_frame_release(f);
+        }
+        plat_mutex_lock(p->lock);
+    }
+    plat_mutex_unlock(p->lock);
+    mpeg2dec_close(dec);
+}
+
+/* ---- audio callback ---- */
+
+static void audio_fill(void *user, int16_t *out, int frames)
+{
+    dvdplay *p = user;
+    int n = 0;
+
+    plat_mutex_lock(p->lock);
+    if (p->audio_go) {
+        n = frames < (int)p->pcm_count ? frames : (int)p->pcm_count;
+        for (int i = 0; i < n; i++) {
+            out[i * 2] = p->pcm[(p->pcm_read + (uint32_t)i) % PCM_FRAMES * 2];
+            out[i * 2 + 1] = p->pcm[(p->pcm_read + (uint32_t)i) % PCM_FRAMES * 2 + 1];
+        }
+        p->pcm_read = (p->pcm_read + (uint32_t)n) % PCM_FRAMES;
+        p->pcm_count -= (uint32_t)n;
+        if (n < frames && !p->eof)
+            p->stats.underruns++;
+    }
+    p->silence += (uint64_t)(frames - n);
+    plat_cond_broadcast(p->cond);
+    plat_mutex_unlock(p->lock);
+    memset(out + n * 2, 0, (size_t)(frames - n) * 4);
+}
+
+/* ---- main thread ---- */
+
+/* The time on the title's timeline now, from the sound played, or the wall clock without
+   sound. Returns 0 while the clock does not run (before the first picture after a seek). */
+static int clock_now(dvdplay *p, uint64_t *now)
+{
+    if (!p->started)
+        return 0;
+    if (p->has_audio && !p->audio_ended) {
+        int ok = 0;
+        plat_mutex_lock(p->lock);
+        if (p->eof && p->pcm_count == 0 && p->pcm_timeline && !p->paused) {
+            /* The video can run a little past the sound at the end of a title. */
+            p->audio_ended = 1;
+            p->wall_base_us = plat_time_us();
+            p->wall_base_pts = p->last_clock;
+            plat_mutex_unlock(p->lock);
+            *now = p->last_clock;
+            return 1;
+        }
+        if (p->audio_go && p->pcm_timeline) {
+            uint64_t played = plat_audio_played() - p->played_base;
+            uint64_t data = played > p->silence ? played - p->silence : 0;
+            *now = p->pcm_start_pts + data * 15 / 8;
+            p->last_clock = *now;
+            ok = 1;
+        }
+        plat_mutex_unlock(p->lock);
+        return ok;
+    }
+    if (p->paused)
+        return 0;
+    *now = p->wall_base_pts + (plat_time_us() - p->wall_base_us) * 9 / 100;
+    return 1;
+}
+
+static void seek_to(dvdplay *p, int64_t t)
+{
+    if (t < 0)
+        t = 0;
+    if ((uint64_t)t > p->length)
+        t = (int64_t)(p->length > 90000 ? p->length - 90000 : 0);
+    plat_mutex_lock(p->lock);
+    p->target = (uint64_t)t;
+    p->gen++;
+    for (int i = 0; i < p->vq_n; i++)
+        plat_frame_release(p->vq[i].f);
+    p->vq_n = 0;
+    clear_queues(p);
+    plat_cond_broadcast(p->cond);
+    plat_mutex_unlock(p->lock);
+    if (p->has_audio) {
+        plat_audio_reset();
+        plat_mutex_lock(p->lock);
+        p->played_base = plat_audio_played();   /* not every platform returns it to 0 */
+        p->silence = 0;
+        plat_mutex_unlock(p->lock);
+    }
+    p->started = 0;
+    p->audio_ended = 0;
+    p->shown_pts = (uint64_t)t;
+}
+
+static int current_chapter(const dvdplay *p)
+{
+    int c = 0;
+    for (int i = 0; i < p->t->nchapters; i++)
+        if ((uint64_t)p->t->chapter_ms[i] * 90 <= p->shown_pts + 45000)
+            c = i;
+    return c;
+}
+
+static void seek_chapter(dvdplay *p, int step)
+{
+    int c = current_chapter(p) + step;
+    if (step < 0 && p->shown_pts > (uint64_t)p->t->chapter_ms[current_chapter(p)] * 90 + 3 * 90000)
+        c = current_chapter(p);                /* back to the start of this chapter first */
+    if (c < 0)
+        c = 0;
+    if (c >= p->t->nchapters) {
+        toast(p, ICON_NONE, "Last chapter");
+        return;
+    }
+    seek_to(p, (int64_t)p->t->chapter_ms[c] * 90);
+    toast(p, ICON_CHAPTERS, "Chapter %d", c + 1);
+}
+
+static const char *lang_name(const char *code)
+{
+    static const struct { const char *c, *n; } names[] = {
+        {"en", "English"}, {"fr", "French"}, {"de", "German"}, {"es", "Spanish"}, {"it", "Italian"},
+        {"pt", "Portuguese"}, {"nl", "Dutch"}, {"sv", "Swedish"}, {"da", "Danish"}, {"no", "Norwegian"},
+        {"fi", "Finnish"}, {"ja", "Japanese"}, {"pl", "Polish"}, {"ru", "Russian"}, {"cs", "Czech"},
+        {"hu", "Hungarian"}, {"el", "Greek"}, {"tr", "Turkish"}, {"he", "Hebrew"}, {"zh", "Chinese"},
+        {"ko", "Korean"}, {"ar", "Arabic"},
+    };
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (code[0] == names[i].c[0] && code[1] == names[i].c[1])
+            return names[i].n;
+    return code[0] ? code : "Unknown";
+}
+
+static void audio_label(const dvdplay *p, int i, char *out, size_t size)
+{
+    const dvd_audio *a = &p->vts->audio[i];
+    static const char *codings[] = { "AC-3", "MPEG", "MPEG", "LPCM", "DTS", "other" };
+    snprintf(out, size, "%s %s %d.%d%s", lang_name(a->lang), codings[a->coding], a->channels > 5 ? 5 : a->channels,
+             a->channels > 5 ? 1 : 0, a->ext == 3 || a->ext == 4 ? " comments" : "");
+}
+
+static int playable_audio(const dvdplay *p, int i)
+{
+    return i < p->vts->naudio && p->t->audio_id[i] >= 0x80 && p->t->audio_id[i] < 0x88;   /* AC-3 only, so far */
+}
+
+static void cycle_audio(dvdplay *p)
+{
+    char name[48];
+    for (int k = 1; k <= DVD_MAX_AUDIO; k++) {
+        int i = (p->audio_index + k) % DVD_MAX_AUDIO;
+        if (playable_audio(p, i)) {
+            if (i != p->audio_index) {
+                p->audio_index = i;
+                seek_to(p, (int64_t)p->shown_pts);   /* the reader starts the new track from here */
+            }
+            audio_label(p, i, name, sizeof name);
+            toast(p, ICON_AUDIO, "%s", name);
+            return;
+        }
+    }
+    toast(p, ICON_AUDIO, "No other audio");
+}
+
+static void format_time(char *buf, size_t size, uint64_t ticks)
+{
+    uint64_t s = ticks / 90000;
+    snprintf(buf, size, "%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60));
+}
+
+static int update_osd(dvdplay *p)
+{
+    osd_view v;
+    char a[24], b[24];
+    int from, to;
+    uint64_t t = plat_time_us();
+
+    memset(&v, 0, sizeof v);
+    v.toast_icon = ICON_NONE;
+    if (p->toast[0] && t < p->toast_until) {
+        snprintf(v.toast, sizeof v.toast, "%s", p->toast);
+        v.toast_icon = p->toast_icon;
+    }
+    v.show_bar = p->paused || t < p->bar_until;
+    if (v.show_bar) {
+        v.paused = p->paused;
+        canvas_text_fit(v.title, sizeof v.title, p->name, 2, 520);
+        format_time(a, sizeof a, p->shown_pts);
+        format_time(b, sizeof b, p->length);
+        snprintf(v.time_text, sizeof v.time_text, "%.20s / %.20s", a, b);
+        v.progress = p->length ? (float)p->shown_pts / (float)p->length : 0;
+    }
+    int vis = osd_visible(&v);
+    if (osd_redraw(&v, p->osd_valid ? &p->osd_drawn : NULL, &p->ui, &from, &to)) {
+        p->osd_id = 0x10000000u | ((p->osd_id + 1) & 0x0FFFFFFFu);
+    } else if ((p->present.ui_rgba != NULL) == vis) {
+        return 0;
+    }
+    p->osd_drawn = v;
+    p->osd_valid = 1;
+    p->present.ui_rgba = vis ? p->ui.rgba : NULL;
+    p->present.ui_w = p->ui.w;
+    p->present.ui_h = p->ui.h;
+    p->present.ui_stride = p->ui.stride;
+    p->present.ui_id = p->osd_id;
+    p->present.ui_prev_id = 0;
+    p->present.ui_rows_from = p->present.ui_rows_to = 0;
+    return 1;
+}
+
+static void present(dvdplay *p)
+{
+    screen_geom g;
+    int sw, sh;
+    if (!p->shown)
+        return;
+    plat_screen_size(&sw, &sh);
+    screen_layout(p->mode, p->video_w, p->video_h, p->sar_w, p->sar_h, NULL, (float)sw / (float)sh, &g);
+    p->present.video_w = p->video_w;
+    p->present.video_h = p->video_h;
+    p->present.src_x = g.src_x;
+    p->present.src_y = g.src_y;
+    p->present.src_w = g.src_w;
+    p->present.src_h = g.src_h;
+    p->present.dst = g.dst;
+    p->present.deinterlace = p->shown_interlaced;
+    plat_present(p->shown, &p->present);
+    p->dirty = 0;
+}
+
+static void save_resume(dvdplay *p)
+{
+    resume_entry e;
+    if (!p->key[0])
+        return;
+    memset(&e, 0, sizeof e);
+    snprintf(e.key, sizeof e.key, "%s", p->key);
+    e.title = p->ti;
+    e.pos = p->finished ? 0 : p->shown_pts;
+    e.audio = p->audio_index;
+    e.sub = -1;
+    e.screen = p->mode;
+    e.start = 0;
+    e.end = p->length;
+    resume_save(&e);
+}
+
+int dvdplay_is_dvd(const char *iso_path)
+{
+    umd_source src;
+    iso_volume vol;
+    int r = 0;
+    if (plat_iso_open(iso_path, &src) < 0)
+        return 0;
+    if (iso_open(&vol, &src) == 0)
+        r = dvd_detect(&vol);
+    plat_iso_close(&src);
+    return r;
+}
+
+dvdplay *dvdplay_open(const dvdplay_options *opt)
+{
+    dvdplay *p = calloc(1, sizeof *p);
+    resume_entry re;
+    int have_resume = 0;
+
+    if (!p)
+        return NULL;
+    p->next_title = -1;
+    p->audio_index = -1;
+    if (plat_iso_open(opt->iso_path, &p->src) < 0) {
+        free(p);
+        return NULL;
+    }
+    if (iso_open(&p->vol, &p->src) < 0 || dvd_open(&p->disc, &p->vol) < 0) {
+        plat_log("dvd: %s is not a DVD-Video image\n", opt->iso_path);
+        plat_iso_close(&p->src);
+        free(p);
+        return NULL;
+    }
+    if (opt->resume_key) {
+        snprintf(p->key, sizeof p->key, "%s", opt->resume_key);
+        have_resume = resume_load(p->key, &re) == 0;
+    }
+    p->ti = opt->title >= 0 && opt->title < p->disc.ntitles ? opt->title
+          : have_resume && re.title >= 0 && re.title < p->disc.ntitles ? re.title : dvd_longest_title(&p->disc);
+    p->t = &p->disc.titles[p->ti];
+    p->vts = &p->disc.vts[p->t->vts];
+    snprintf(p->name, sizeof p->name, "%s", p->vol.volume_id[0] ? p->vol.volume_id : "DVD");
+    for (char *c = p->name; *c; c++)
+        if (*c == '_')
+            *c = ' ';
+    p->cell_start = calloc((size_t)p->t->ncells + 1, sizeof *p->cell_start);
+    for (int c = 0; c < p->t->ncells; c++)
+        p->cell_start[c + 1] = p->cell_start[c] + (uint64_t)p->t->cells[c].ms * 90;
+    p->length = p->cell_start[p->t->ncells];
+    p->video_w = p->vts->width;
+    p->video_h = p->vts->height;
+    p->sar_w = (p->vts->wide ? 16 : 4) * p->video_h;
+    p->sar_h = (p->vts->wide ? 9 : 3) * p->video_w;
+    for (int i = 0; i < DVD_MAX_AUDIO; i++)
+        if (playable_audio(p, i)) {
+            p->audio_index = i;
+            break;
+        }
+    if (have_resume && re.title == p->ti) {
+        if (re.audio >= 0 && re.audio < DVD_MAX_AUDIO && playable_audio(p, re.audio))
+            p->audio_index = re.audio;
+        if (re.screen >= 0 && re.screen < SCREEN_MODES)
+            p->mode = (screen_mode)re.screen;
+        if (re.pos > 0 && re.pos + 90000 * 30 < p->length)
+            p->target = re.pos;
+    }
+    p->has_audio = p->audio_index >= 0;
+    p->pcm = calloc(PCM_FRAMES * 2, sizeof *p->pcm);
+    p->ui.w = UI_W;
+    p->ui.h = UI_H;
+    p->ui.stride = UI_W * 4;
+    p->ui.rgba = calloc(UI_W * UI_H, 4);
+    p->lock = plat_mutex_create();
+    p->cond = plat_cond_create();
+    if (!p->cell_start || !p->pcm || !p->ui.rgba || !p->lock || !p->cond || pool_start(&p->pool) < 0) {
+        dvdplay_close(p);
+        return NULL;
+    }
+    plat_log("dvd: \"%s\" title %d of %d, %d chapters, %d cells, %ux%u %s, audio %d\n", p->name, p->ti + 1,
+             p->disc.ntitles, p->t->nchapters, p->t->ncells, p->vts->width, p->vts->height, p->vts->pal ? "PAL" : "NTSC",
+             p->audio_index);
+    plat_set_power(PLAT_POWER_FULL);         /* software video decoding needs the full clock */
+    if (p->has_audio && plat_audio_open(48000, audio_fill, p) < 0)
+        p->has_audio = 0;
+    p->reader = plat_thread_start(reader_main, p, "dvd reader");
+    p->vthread = plat_thread_start(video_main, p, "dvd video");
+    if (!p->reader || !p->vthread) {
+        dvdplay_close(p);
+        return NULL;
+    }
+    if (p->target)
+        toast(p, ICON_PLAY, "Resuming");
+    p->bar_until = plat_time_us() + BAR_US;
+    return p;
+}
+
+static void play_input(dvdplay *p, uint32_t pressed)
+{
+    if (pressed)
+        p->bar_until = plat_time_us() + BAR_US;
+    if (pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) {
+        p->paused = !p->paused;
+        toast(p, p->paused ? ICON_PAUSE : ICON_PLAY, p->paused ? "Paused" : "Play");
+        if (p->has_audio)
+            plat_audio_pause(p->paused);
+        else if (!p->paused) {
+            p->wall_base_us = plat_time_us();
+            p->wall_base_pts = p->shown_pts;
+        }
+    }
+    if (pressed & (PLAT_BTN_RIGHT | PLAT_BTN_LEFT)) {
+        int dir = (pressed & PLAT_BTN_RIGHT) ? 1 : -1;
+        seek_to(p, (int64_t)p->shown_pts + dir * SEEK_STEP);
+        toast(p, dir > 0 ? ICON_FORWARD : ICON_BACK, dir > 0 ? "+10 s" : "-10 s");
+    }
+    if (pressed & PLAT_BTN_UP)
+        seek_chapter(p, 1);
+    if (pressed & PLAT_BTN_DOWN)
+        seek_chapter(p, -1);
+    if (pressed & PLAT_BTN_TRIANGLE)
+        cycle_audio(p);
+    if (pressed & PLAT_BTN_SQUARE) {
+        p->mode = (screen_mode)((p->mode + 1) % SCREEN_MODES);
+        toast(p, ICON_SCREEN, "%s", screen_mode_name(p->mode));
+        p->dirty = 1;
+    }
+    if (pressed & (PLAT_BTN_L | PLAT_BTN_R)) {
+        /* another title of at least a minute */
+        int dir = (pressed & PLAT_BTN_R) ? 1 : -1;
+        for (int k = 1; k < p->disc.ntitles; k++) {
+            int i = (p->ti + dir * k + p->disc.ntitles * 2) % p->disc.ntitles;
+            if (p->disc.titles[i].ms >= 60000) {
+                if (i != p->ti) {
+                    p->next_title = i;
+                    p->leave = 1;
+                }
+                break;
+            }
+        }
+    }
+    if (pressed & PLAT_BTN_CIRCLE)
+        p->leave = 1;
+}
+
+int dvdplay_update(dvdplay *p, uint32_t pressed)
+{
+    uint64_t now = 0, t = plat_time_us();
+    int new_frame = 0;
+
+    play_input(p, pressed);
+    if (p->leave) {
+        save_resume(p);
+        return 0;
+    }
+    int running = clock_now(p, &now);
+
+    plat_mutex_lock(p->lock);
+    if (!p->started) {
+        /* The first picture after a seek: show it, then let the sound go from there. */
+        if (p->vq_n > 0) {
+            plat_frame_release(p->shown);
+            p->shown = p->vq[0].f;
+            p->shown_pts = p->vq[0].pts;
+            p->shown_interlaced = p->vq[0].interlaced;
+            memmove(p->vq, p->vq + 1, sizeof p->vq[0] * (size_t)(p->vq_n - 1));
+            p->vq_n--;
+            p->started = 1;
+            p->audio_go = 1;
+            p->wall_base_us = t;
+            p->wall_base_pts = p->shown_pts;
+            new_frame = 1;
+            p->stats.shown++;
+            plat_cond_broadcast(p->cond);
+        }
+    } else if (running && !p->paused) {
+        while (p->vq_n >= 2 && p->vq[1].pts <= now) {
+            plat_frame_release(p->vq[0].f);
+            memmove(p->vq, p->vq + 1, sizeof p->vq[0] * (size_t)(p->vq_n - 1));
+            p->vq_n--;
+            p->stats.dropped++;
+        }
+        if (p->vq_n > 0 && p->vq[0].pts <= now) {
+            if (now - p->vq[0].pts > 9000)
+                p->stats.late++;
+            plat_frame_release(p->shown);
+            p->shown = p->vq[0].f;
+            p->shown_pts = p->vq[0].pts;
+            p->shown_interlaced = p->vq[0].interlaced;
+            memmove(p->vq, p->vq + 1, sizeof p->vq[0] * (size_t)(p->vq_n - 1));
+            p->vq_n--;
+            new_frame = 1;
+            p->stats.shown++;
+            plat_cond_broadcast(p->cond);
+        }
+    }
+    int done = p->video_done && p->vq_n == 0 && (!p->has_audio || p->pcm_count == 0);
+    plat_mutex_unlock(p->lock);
+    if (running)
+        p->stats.now = now;
+
+    if (done && p->started) {
+        p->finished = 1;
+        save_resume(p);
+        return 0;
+    }
+    if (t - p->last_awake > 1000000) {
+        plat_keep_awake();
+        p->last_awake = t;
+    }
+    if (update_osd(p) || new_frame || p->dirty)
+        present(p);
+    return 1;
+}
+
+int dvdplay_next_title(const dvdplay *p)
+{
+    return p->next_title;
+}
+
+void dvdplay_get_stats(const dvdplay *p, dvdplay_stats *out)
+{
+    *out = p->stats;
+    out->es_bytes = p->es_bytes;
+    out->pcm_frames = p->pcm_count;
+    out->queued = (uint32_t)p->vq_n;
+    out->title = p->ti;
+    out->titles = p->disc.ntitles;
+}
+
+void dvdplay_close(dvdplay *p)
+{
+    if (!p)
+        return;
+    if (p->lock) {
+        plat_mutex_lock(p->lock);
+        p->quit = 1;
+        plat_cond_broadcast(p->cond);
+        plat_mutex_unlock(p->lock);
+    }
+    plat_thread_join(p->reader);
+    plat_thread_join(p->vthread);
+    if (p->has_audio)
+        plat_audio_close();
+    pool_stop(&p->pool);
+    if (p->lock) {
+        for (int i = 0; i < p->vq_n; i++)
+            plat_frame_release(p->vq[i].f);
+        clear_queues(p);
+    }
+    plat_frame_release(p->shown);
+    plat_set_power(PLAT_POWER_PLAYBACK);
+    if (p->cond)
+        plat_cond_destroy(p->cond);
+    if (p->lock)
+        plat_mutex_destroy(p->lock);
+    free(p->ui.rgba);
+    free(p->pcm);
+    free(p->cell_start);
+    dvd_close(&p->disc);
+    plat_iso_close(&p->src);
+    free(p);
+}

@@ -7,6 +7,7 @@
 #include "../core/atrac3p/at3p.h"
 #include "../core/canvas.h"
 #include "../core/disc_image.h"
+#include "../core/dvd_ifo.h"
 #include "../core/demux.h"
 #include "../core/h264.h"
 #include "../core/h264dec.h"
@@ -75,6 +76,7 @@ typedef struct lib_disc {
     int interactive;                 /* UMD-PG: an interactive movie, played through its menus */
     int incomplete;                  /* the image ends before the disc's files do */
     int no_movie;                    /* no UMD_VIDEO/PLAYLIST.UMD: nothing to play */
+    int dvd;                         /* a DVD-Video image (VIDEO_TS), played by dvdplay.c */
     uint64_t resume_pos, resume_start, resume_end;   /* 90 kHz; start and end are 0 for 0.1.0 entries */
     uint32_t icon_id;                /* icon0's id for the GPU (plat_sprite), 0 until drawn */
 } lib_disc;
@@ -446,6 +448,23 @@ static void read_disc_info(lib_disc *disc)
         disc->title[strlen(disc->title) - 4] = 0;   /* the file name, without .iso */
     if (disc_open(&d, disc->path) < 0)
         return;
+    {
+        /* A DVD: its volume name ("STAR_WARS_EPISODE_IV") as the title, and none of the UMD
+           checks below. */
+        iso_entry e;
+        if (iso_find(&d.vol, "UMD_VIDEO", &e) < 0 && dvd_detect(&d.vol)) {
+            disc->dvd = 1;
+            if (d.vol.volume_id[0]) {
+                snprintf(disc->title, sizeof(disc->title), "%s", d.vol.volume_id);
+                for (char *c = disc->title; *c; c++)
+                    if (*c == '_')
+                        *c = ' ';
+            }
+            plat_log("library: %s is a DVD\n", disc->title);
+            plat_iso_close(&d.src);
+            return;
+        }
+    }
     if ((buf = disc_read(&d, "UMD_VIDEO/PARAM.SFO", &size, 64 * 1024)) != NULL) {
         char title[96];
         if (sfo_get_string(buf, size, "TITLE", title, sizeof(title)) == 0 && title[0])
@@ -2351,6 +2370,11 @@ int library_update(library *l, uint32_t pressed)
 int library_interactive(const library *l, int index)
 {
     return index >= 0 && index < l->count && l->discs[index].interactive;
+}
+
+int library_is_dvd(const library *l, int index)
+{
+    return index >= 0 && index < l->count && l->discs[index].dvd;
 }
 
 const char *library_path(const library *l, int index)

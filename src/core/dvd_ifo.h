@@ -46,6 +46,8 @@ typedef struct dvd_cell {
     uint32_t last;           /* last sector, inclusive */
     uint32_t last_vobu;      /* first sector of the last VOBU */
     uint32_t ms;             /* playback time */
+    uint8_t interleaved;     /* stored in interleaved units (ILVUs) with other angles or paths:
+                                follow the units' links instead of reading straight on */
 } dvd_cell;
 
 typedef struct dvd_title {
