@@ -991,10 +991,43 @@ static void set_cell(dvd_nav *n, int cell)
 }
 
 /* Makes a PGC current, ready to run its pre commands. start_pg: program to start at, 0 for the first cell. */
+/* The PGC's cells as the player gets them: one cell for each angle block, the one of the
+   angle in SPRM3 (the first when the block has fewer angles). Built when a PGC is entered and
+   again when it is handed to the player, since pre commands may change the angle. */
+static void build_cells(dvd_nav *n)
+{
+    uint32_t base = vob_base(n->f, n->dom);
+    int angle = n->sprm[3] >= 1 && n->sprm[3] <= 9 ? n->sprm[3] : 1, k = 0;
+    n->ncells = 0;
+    memset(n->idx_of, 0, sizeof n->idx_of);
+    for (int i = 0; i < n->pg.ncells; i++) {
+        const uint8_t *c = n->pg.cpb + 24 * i;
+        int mode = c[0] >> 6, type = c[0] >> 4 & 3;
+        nav_cell *nc;
+        if (type == 1 && mode != 1 && n->ncells > 0) {  /* later angles of an angle block */
+            n->idx_of[i + 1] = (uint8_t)(n->ncells - 1);
+            if (++k != angle)
+                continue;
+            nc = &n->cells[n->ncells - 1];              /* this angle replaces the first one */
+        } else {
+            k = 1;
+            nc = &n->cells[n->ncells];
+            n->idx_of[i + 1] = (uint8_t)n->ncells++;
+        }
+        nc->first = base + be32(c + 8);
+        nc->last_vobu = base + be32(c + 0x10);
+        nc->last = base + be32(c + 0x14);
+        nc->ms = bcd_ms(c + 4);
+        nc->still = c[2];
+        nc->cmd = c[3];
+        nc->interleaved = c[0] >> 2 & 1;
+    }
+}
+
 static int enter_pgc(dvd_nav *n, nav_domain d, int vtsn, int pgcn, int start_pg)
 {
     uint8_t cat;
-    uint32_t off = pgc_find(n, d, vtsn, pgcn, &cat), base;
+    uint32_t off = pgc_find(n, d, vtsn, pgcn, &cat);
     ifo *f = dom_ifo(n, d, vtsn);
     pgc_view pg;
 
@@ -1014,26 +1047,7 @@ static int enter_pgc(dvd_nav *n, nav_domain d, int vtsn, int pgcn, int start_pg)
         n->ttn = ttn_of(n, vtsn, n->vts_ttn);
     }
 
-    base = vob_base(f, d);
-    n->ncells = 0;
-    memset(n->idx_of, 0, sizeof n->idx_of);
-    for (int i = 0; i < pg.ncells; i++) {
-        const uint8_t *c = pg.cpb + 24 * i;
-        int mode = c[0] >> 6, type = c[0] >> 4 & 3;
-        if (type == 1 && mode != 1 && n->ncells > 0) {  /* later angles of an angle block */
-            n->idx_of[i + 1] = (uint8_t)(n->ncells - 1);
-            continue;
-        }
-        nav_cell *nc = &n->cells[n->ncells];
-        nc->first = base + be32(c + 8);
-        nc->last_vobu = base + be32(c + 0x10);
-        nc->last = base + be32(c + 0x14);
-        nc->ms = bcd_ms(c + 4);
-        nc->still = c[2];
-        nc->cmd = c[3];
-        nc->interleaved = c[0] >> 2 & 1;
-        n->idx_of[i + 1] = (uint8_t)n->ncells++;
-    }
+    build_cells(n);
     n->nprog = 0;
     for (int k = 0; k < pg.nprog; k++) {
         int cn = pg.pmap[k];
@@ -1368,6 +1382,8 @@ static void fill(dvd_nav *n, nav_play *o)
     o->vtsn = n->dom == NAV_VTSM || n->dom == NAV_VTST ? n->vtsn : 0;
     o->ttn = n->dom == NAV_VTST ? n->ttn : 0;
     o->pgcn = n->pgcn;
+    if (n->has_pgc)
+        build_cells(n);
     o->ncells = n->ncells;
     o->cells = n->cells;
     o->start_cell = n->cell;
