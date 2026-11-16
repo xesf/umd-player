@@ -99,7 +99,15 @@ Status: `src/core/mpeg2dec.c` decodes Main profile at Main level: frame and fiel
 
 The small differences come from the IDCT: the standard allows any IDCT within the IEEE 1180 limits, and FFmpeg uses a different one. Both films use frame pictures only, so field pictures and dual prime are not tested on real data yet. They need an interlaced DVD (a TV series or a concert).
 
-On the Mac (one Intel core), the decoder runs at 466 fps on `interlaced.vob` with 1 thread, 815 fps with 2, and 1052 fps with 3. FFmpeg runs at 825 fps on 1 thread there, but it uses hand-written x86 SIMD code. The Vita numbers decide whether more work is needed: `dvdbench` now runs our decoder next to FFmpeg's.
+On the Mac (one Intel core), the decoder runs at 466 fps on `interlaced.vob` with 1 thread, 815 fps with 2, and 1052 fps with 3. FFmpeg runs at 825 fps on 1 thread there, but it uses hand-written x86 SIMD code. On the Vita (`dvdbench`, 2026-11-16, 30 s of each stream, verified):
+
+| Stream | Frame rate needed | FFmpeg, 3 threads, 333 MHz | Ours, 1 thread, 333 MHz | Ours, 3 threads, 333 MHz | Ours, 3 threads, 444 MHz |
+|---|---|---|---|---|---|
+| `interlaced.vob` (NTSC, 9.0 Mbit/s) | 29.97 | 98.1 fps | 16.4 fps | 50.3 fps (60% of the frame time) | 66.5 fps (45%) |
+| *Mad Max* (PAL, 6.0 Mbit/s) | 25 | 89.8 fps | 18.9 fps | 52.7 fps (47%) | 69.5 fps (36%) |
+| *Star Wars* (PAL, 6.4 Mbit/s) | 25 | 85.6 fps | 16.7 fps | 49.7 fps (50%) | 65.7 fps (38%) |
+
+With 3 threads no frame was late at 444 MHz, and none at 333 MHz on the worst case. Our decoder is about half as fast as FFmpeg's, which uses NEON assembly for the IDCT and motion compensation. That is inside the 3x margin of the Phase 0 decision. DVD playback starts at 444 MHz, which leaves more than half of each core for audio, demuxing, and drawing. NEON versions of the IDCT, motion compensation, and block adding come later, to bring playback down to 333 MHz.
 
 Write `src/core/mpeg2dec.c` in C99, with slice threading from the start (Phase 0 showed that one core at 333 MHz is not enough), and NEON intrinsics for the IDCT and motion compensation if the speed needs them (intrinsics are compiler built-ins, not a library). It covers MPEG-2 Main profile at Main level: frame and field pictures, field and frame prediction, dual prime, and the `repeat_first_field` and `top_field_first` flags.
 
