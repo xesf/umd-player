@@ -39,6 +39,10 @@ message(STATUS "UMD Player ${UMDPLAYER_VERSION}: ${VPK_NAME}, Vita version ${VIT
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -mcpu=cortex-a9 -mfpu=neon -Wall -Wextra")
 
+# The MPEG-2 decoder's loops (IDCT columns, motion compensation, block adds) are written to
+# vectorise; -O3 lets GCC turn them into NEON.
+set_source_files_properties(src/core/mpeg2dec.c PROPERTIES COMPILE_FLAGS "-O3")
+
 file(GLOB AT3P_SOURCES src/core/atrac3p/*.c)
 # The FFmpeg-derived files keep upstream's style; silence the warnings it triggers.
 set_source_files_properties(${AT3P_SOURCES} PROPERTIES

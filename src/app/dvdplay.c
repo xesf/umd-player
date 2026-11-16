@@ -222,6 +222,7 @@ struct dvdplay {
     uint32_t decode_n;
     uint64_t perf_at;
     dvdplay_stats perf_prev;
+    int full_power;             /* the CPU went to full speed because pictures came late */
 };
 
 static void toast(dvdplay *p, icon_id icon, const char *fmt, ...)
@@ -1338,7 +1339,9 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     plat_log("dvd: \"%s\" title %d of %d, %d chapters, %d cells, %ux%u %s, audio %d\n", p->name, p->ti + 1,
              p->disc.ntitles, p->t->nchapters, p->t->ncells, p->vts->width, p->vts->height, p->vts->pal ? "PAL" : "NTSC",
              p->audio_index);
-    plat_set_power(PLAT_POWER_FULL);         /* software video decoding needs the full clock */
+    /* Software decoding fits the playback clock for most discs; dvdplay_update goes to full
+       speed if pictures come late. */
+    plat_set_power(PLAT_POWER_PLAYBACK);
     if (p->has_audio && plat_audio_open(48000, audio_fill, p) < 0)
         p->has_audio = 0;
     p->reader = plat_thread_start(reader_main, p, "dvd reader");
@@ -1479,6 +1482,11 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
                      (b.shown - a->shown) / secs, b.dropped - a->dropped, b.late - a->late, b.underruns - a->underruns,
                      p->decode_n ? p->decode_us / 1000.0 / p->decode_n : 0.0, p->es_bytes / 1048576.0,
                      p->pcm_count / 48000.0, p->vq_n);
+        if (!p->full_power && secs > 0 && (b.late - a->late > 2 || b.dropped - a->dropped > 4) && !p->paused) {
+            p->full_power = 1;
+            plat_set_power(PLAT_POWER_FULL);
+            plat_log("dvd: pictures came late: full CPU speed from now on\n");
+        }
         p->decode_us = 0;
         p->decode_n = 0;
         p->perf_prev = b;
