@@ -1,6 +1,6 @@
 # DVD playback: plan and decision gate
 
-This plan describes playing DVD images (`VIDEO_TS` folders and DVD ISOs) directly in umdplayer, without conversion. It is the alternative to [dvd-to-umd.md](dvd-to-umd.md). Work happens on the `dvd-research` branch until the benchmark in Phase 0 decides between the two.
+This plan describes playing DVD images (`VIDEO_TS` folders and DVD ISOs) directly in umdplayer, without conversion. It is the alternative to [dvd-to-umd.md](dvd-to-umd.md). Work happens on the `dvd-research` branch. The Phase 0 benchmark chose direct playback (see [Results](#results-2026-11-16)).
 
 Status labels used in this document:
 
@@ -40,15 +40,15 @@ These parts are needed by both options, so they can start before the decision:
 ```
 tools/dvdbench/build_ffmpeg.sh                        # FFmpeg 7.1, MPEG-2 and AC-3 only
 cmake -S tools/dvdbench -B build/dvdbench/app && cmake --build build/dvdbench/app
-tools/dvdbench/make_samples.sh umd/Blade_PT.ISO 7 build/dvdbench/samples
+tools/dvdbench/make_samples.sh "<corpus>/Blade (Europe) (En,Pt).iso" 7 build/dvdbench/samples
 ```
 
 Copy `dvdbench.vpk` to the card and install it. Copy the `.vob` files, and any real DVD VOBs, to `ux0:data/dvdbench/`. Run the app. The results are on screen and in `ux0:data/dvdbench/results.txt`.
 
-The two generated samples are 720x480 at 29.97 frames per second with AC-3 5.1 at 448 kbit/s:
+The two generated samples are 720x480 at 29.97 frames per second with AC-3 5.1 at 448 kbit/s. Both start 60 s into the film, because the dark opening titles are under 1 Mbit/s. The bit rates are for the first 30 s, the part the app reads:
 
-- `film.vob`: progressive, about 4.8 Mbit/s, a typical film DVD.
-- `interlaced.vob`: field coded, with film grain added to reach about 9.6 Mbit/s, close to the DVD maximum of 9.8 Mbit/s. This is the worst case.
+- `film.vob`: progressive, 6.4 Mbit/s of video, a typical film DVD.
+- `interlaced.vob`: field coded, with film grain added to reach 8.8 Mbit/s, close to the DVD maximum of 9.8 Mbit/s. This is the worst case.
 
 Real DVDs are better samples than generated ones, so a real VOB of each kind should be added when we have one.
 
@@ -61,6 +61,23 @@ Decision rule. FFmpeg's decoder is the upper bound: our own C99 decoder will be 
 
 Check: the results file is in this document, with a decision.
 
+#### Results (2026-11-16)
+
+Run on a Vita, with the worst-case sample at 8.8 Mbit/s of video, field coded (verified):
+
+| CPU | 1 thread | Slice threads x2 | Slice threads x3 |
+|---|---|---|---|
+| 444 MHz | 48.2 fps (62% of the frame time) | 92.0 fps | 131.2 fps (23%) |
+| 333 MHz | 36.7 fps (82%) | | 100.4 fps (30%) |
+
+- No gap between two decoded frames was longer than one frame time (33.4 ms) in any run. The longest with 3 slice threads was 12 ms at 333 MHz.
+- Frame threading gives nothing: FFmpeg's MPEG-2 decoder supports slice threads only, so those runs match the 1-thread speed.
+- Pinning the worker threads to cores makes no difference (131.2 fps with and without).
+- AC-3 5.1 at 448 kbit/s takes 6.3% of one core at 444 MHz and 8.4% at 333 MHz.
+- This run's `film.vob` read only the dark opening of the film (0.6 Mbit/s of video, 510 fps with 3 threads), so it measured nothing. `make_samples.sh` now skips the opening. A run with the new samples, and with real DVD VOBs, is still useful but cannot change the decision.
+
+Decision: **Go**, at 333 MHz. FFmpeg reaches 100 fps on 3 cores at 333 MHz on the worst case, so our own decoder can be about 3 times slower than FFmpeg and still keep up. A single core is not enough at 333 MHz (36.7 fps, with no room for the rest of the player), so our decoder must split each picture across cores by slices from the start. DVD MPEG-2 has one slice per row of macroblocks, so this is a natural split. `dvd2umd` stays a later option for PSP users and for saving space.
+
 ### Phase 1: DVD reading
 
 Write `udf.c` and `dvd_ifo.c`, and a host tool `dvdinfo` that prints titles, chapters, and tracks.
@@ -69,7 +86,7 @@ Check: on 5 DVDs (NTSC film, NTSC video, PAL film, several audio languages, forc
 
 ### Phase 2: MPEG-2 decoder
 
-Write `src/core/mpeg2dec.c` in C99, with NEON intrinsics for the IDCT and motion compensation if the speed needs them (intrinsics are compiler built-ins, not a library). It covers MPEG-2 Main profile at Main level: frame and field pictures, field and frame prediction, dual prime, and the `repeat_first_field` and `top_field_first` flags.
+Write `src/core/mpeg2dec.c` in C99, with slice threading from the start (Phase 0 showed that one core at 333 MHz is not enough), and NEON intrinsics for the IDCT and motion compensation if the speed needs them (intrinsics are compiler built-ins, not a library). It covers MPEG-2 Main profile at Main level: frame and field pictures, field and frame prediction, dual prime, and the `repeat_first_field` and `top_field_first` flags.
 
 Check: on the host, every frame matches FFmpeg within the IDCT tolerance of IEEE 1180 on 60 seconds of each Phase 1 DVD. On the Vita, the decoder reaches the speed the Phase 0 decision asked for.
 
