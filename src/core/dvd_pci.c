@@ -44,8 +44,26 @@ int dvd_pci_parse(const uint8_t *s, dvd_hli *out)
             nibbles(c + 4, out->act_color[k]);
             nibbles(c + 6, out->act_alpha[k]);
         }
+        /* Button groups (btn_md): up to 3 layouts of the same buttons. Each group's type is a
+           set of flags: 1 a 16:9 screen, 2 letterbox, 4 pan and scan (both on a 4:3 screen),
+           0 a 4:3 picture. The groups share the 36 slots evenly. The Vita's screen is 16:9: the
+           group with flag 1, else one of type 0, else the first. (Mad Max: 0x2160, groups 1
+           and 6; Star Wars: 0x2120 and 0x2140.) */
+        int md = h[0x0E] << 8 | h[0x0F], groups = md >> 12 & 3, slot0 = 0;
+        if (groups > 1) {
+            int types[3] = { md >> 8 & 7, md >> 4 & 7, md & 7 }, pick = -1;
+            for (int g = 0; g < groups && pick < 0; g++)
+                if (types[g] & 1)
+                    pick = g;
+            for (int g = 0; g < groups && pick < 0; g++)
+                if (types[g] == 0)
+                    pick = g;
+            slot0 = (pick < 0 ? 0 : pick) * (DVD_MAX_BUTTONS / groups);
+            if (out->count > DVD_MAX_BUTTONS / groups)
+                out->count = DVD_MAX_BUTTONS / groups;
+        }
         for (int b = 0; b < out->count; b++) {
-            const uint8_t *t = h + 0x2E + 18 * b;
+            const uint8_t *t = h + 0x2E + 18 * (slot0 + b);
             dvd_button *bt = &out->button[b];
             bt->scheme = t[0] >> 6;
             bt->x0 = (t[0] & 0x3F) << 4 | t[1] >> 4;
