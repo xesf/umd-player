@@ -20,6 +20,7 @@
 #include "../core/yuv.h"
 #include "../platform/platform.h"
 #include "backdrop.h"
+#include "dvdplay.h"
 #include "infosheet.h"
 #include "osd.h"
 #include "resume.h"
@@ -459,6 +460,11 @@ static void read_disc_info(lib_disc *disc)
                 for (char *c = disc->title; *c; c++)
                     if (*c == '_')
                         *c = ' ';
+            }
+            /* A DVD has no cover image: a picture from the film stands in. */
+            if ((disc->icon0 = dvdplay_cover(&d.vol, 288, 160)) != NULL) {
+                disc->icon_w = 288;
+                disc->icon_h = 160;
             }
             plat_log("library: %s is a DVD\n", disc->title);
             plat_iso_close(&d.src);

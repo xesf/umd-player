@@ -34,6 +34,12 @@ int dvdplay_update(dvdplay *p, uint32_t pressed);
 int dvdplay_next_title(const dvdplay *p);
 void dvdplay_close(dvdplay *p);
 
+/* A picture from the disc's main title for the library: w x h RGBA, the frame cropped to
+   that shape at its display aspect ratio. Tries a few points (10%, 25%, 40% in) and takes the
+   first that is not close to black. NULL when no picture decodes. Free it with free(). */
+struct iso_volume;
+uint8_t *dvdplay_cover(struct iso_volume *vol, int w, int h);
+
 /* True when the image holds DVD-Video (VIDEO_TS/VIDEO_TS.IFO). */
 int dvdplay_is_dvd(const char *iso_path);
 

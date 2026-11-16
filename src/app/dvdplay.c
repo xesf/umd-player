@@ -1143,6 +1143,106 @@ static void save_resume(dvdplay *p)
     resume_save(&e);
 }
 
+/* One picture at title time t: the VOBU there, its video decoded until the first frame. */
+static int cover_frame(iso_volume *vol, const dvd_disc *d, const dvd_title *t, uint64_t t90,
+                       uint8_t *out, int w, int h)
+{
+    int c = 0;
+    uint64_t start = 0;
+    while (c + 1 < t->ncells && start + (uint64_t)t->cells[c].ms * 90 <= t90)
+        start += (uint64_t)t->cells[c++].ms * 90;
+    const dvd_cell *cl = &t->cells[c];
+    if (cl->interleaved)
+        return -1;
+    uint64_t len = (uint64_t)cl->ms * 90;
+    uint32_t s = cl->first + (len ? (uint32_t)((uint64_t)(cl->last_vobu - cl->first) * (t90 - start) / len) : 0);
+    uint8_t sec[UMD_SECTOR_SIZE];
+    const umd_source *src = vol->src;
+    mpeg2dec *dec = mpeg2dec_open();
+    mpeg2dec_frame fr;
+    int got = -1, nav = 0;
+
+    if (!dec)
+        return -1;
+    for (uint32_t k = s; k <= cl->last && k < s + 600 && got < 0; k++) {
+        if (src->read_sectors(src->user, dvd_sector(d, t, k), 1, sec) < 0)
+            break;
+        if (!nav) {
+            nav = nav_start(sec) != NO_PTS;   /* start at a VOBU, where an I picture begins */
+            if (!nav)
+                continue;
+        }
+        uint32_t pos = 0;
+        ps_packet pk;
+        while (pos < UMD_SECTOR_SIZE && ps_next(sec, UMD_SECTOR_SIZE, &pos, &pk) == PS_OK)
+            if (pk.stream_id == PS_STREAM_VIDEO0)
+                mpeg2dec_feed(dec, pk.data, pk.size, MPEG2_NO_PTS);
+        if (mpeg2dec_output(dec, &fr))
+            got = 0;
+    }
+    if (got < 0) {
+        mpeg2dec_flush(dec);
+        if (mpeg2dec_output(dec, &fr))
+            got = 0;
+    }
+    if (got == 0) {
+        /* the part of the frame with the box's shape, at the picture's display aspect */
+        float dar = fr.aspect == 3 ? 16.0f / 9.0f : 4.0f / 3.0f, box = (float)w / (float)h;
+        float sw = (float)fr.width, sh = (float)fr.height, x0 = 0, y0 = 0;
+        if (dar > box) {                       /* wider: crop the sides */
+            sw = fr.width * box / dar;
+            x0 = (fr.width - sw) / 2;
+        } else {
+            sh = fr.height * dar / box;
+            y0 = (fr.height - sh) / 2;
+        }
+        long luma = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int sx = (int)(x0 + (x + 0.5f) * sw / w), sy = (int)(y0 + (y + 0.5f) * sh / h);
+                int Y = fr.plane[0][sy * fr.stride[0] + sx] - 16;
+                int U = fr.plane[1][(sy / 2) * fr.stride[1] + sx / 2] - 128;
+                int V = fr.plane[2][(sy / 2) * fr.stride[2] + sx / 2] - 128;
+                int r = (298 * Y + 409 * V + 128) >> 8, g = (298 * Y - 100 * U - 208 * V + 128) >> 8,
+                    b = (298 * Y + 516 * U + 128) >> 8;
+                uint8_t *o = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+                o[0] = (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r);
+                o[1] = (uint8_t)(g < 0 ? 0 : g > 255 ? 255 : g);
+                o[2] = (uint8_t)(b < 0 ? 0 : b > 255 ? 255 : b);
+                o[3] = 255;
+                luma += Y + 16;
+            }
+        got = luma / ((long)w * h) >= 48 ? 0 : 1;   /* 1: too dark, try another point */
+    }
+    mpeg2dec_close(dec);
+    return got;
+}
+
+uint8_t *dvdplay_cover(iso_volume *vol, int w, int h)
+{
+    static const int at[3] = { 10, 25, 40 };   /* percent of the title */
+    dvd_disc d;
+    uint8_t *rgba = malloc((size_t)w * (size_t)h * 4);
+    int ok = 0;
+
+    if (!rgba || dvd_open(&d, vol) < 0) {
+        free(rgba);
+        return NULL;
+    }
+    int ti = dvd_longest_title(&d);
+    const dvd_title *t = &d.titles[ti];
+    for (int i = 0; i < 3 && !ok; i++) {
+        int r = cover_frame(vol, &d, t, (uint64_t)t->ms * 90 * (uint64_t)at[i] / 100, rgba, w, h);
+        ok = r == 0 || (r == 1 && i == 2);    /* a dark picture is better than none */
+    }
+    dvd_close(&d);
+    if (!ok) {
+        free(rgba);
+        return NULL;
+    }
+    return rgba;
+}
+
 int dvdplay_is_dvd(const char *iso_path)
 {
     umd_source src;
