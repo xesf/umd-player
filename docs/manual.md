@@ -130,6 +130,14 @@ Holding ○ for 1.5 seconds also goes back to the library.
 
 When you leave a disc, it saves its own place, as on a PSP. The next time, the disc continues from there. Some discs ask first. In the library, the Select panel says "Continue where you left off", and □ (Play from Beginning) forgets that place and starts the disc from the beginning.
 
+## DVDs
+
+DVD images play the same way, with the same buttons. With "Start with: Disc", the DVD's own menus run: the D-pad moves the highlight, ✕ chooses, ○ during the film opens the disc's menu, and ○ in a menu goes back to the film. In a menu clip with no items, ✕ skips the clip.
+
+On a DVD the options panel has an Angle row when the film was shot from several camera angles. Left and Right change the angle where the film is.
+
+Some DVDs do not allow some buttons at some moments, for example skipping a warning or pausing during a logo. UMD Player then shows "Not allowed by the disc". "Skip clips: On" in the settings lifts these limits. Where a disc does not allow its menu, ○ goes back to the library.
+
 ## Interactive movies (UMD-PG)
 
 UMD-PG discs are interactive movies. The story stops at choices, and what you choose decides what plays next. Summer Days is one. In the library, the Select panel marks these discs "Interactive movie (UMD-PG)". UMD Player always plays them through their own menus, whatever "Start with" says.

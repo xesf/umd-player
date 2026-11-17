@@ -48,13 +48,15 @@ typedef struct dvd_cell {
     uint32_t ms;             /* playback time */
     uint8_t interleaved;     /* stored in interleaved units (ILVUs) with other angles or paths:
                                 follow the units' links instead of reading straight on */
+    uint8_t angles;          /* an angle block: its cells, 1 otherwise */
+    struct { uint32_t first, last, last_vobu; } angle[9];   /* each angle's sectors (angle[0] as above) */
 } dvd_cell;
 
 typedef struct dvd_title {
     int vts;                 /* index into dvd_disc.vts */
     int angles;
     int ncells;
-    dvd_cell *cells;         /* in playback order, first angle only */
+    dvd_cell *cells;         /* in playback order, first angle (dvd_title_set_angle picks another) */
     int nchapters;
     uint32_t *chapter_ms;    /* start of each chapter */
     uint32_t *chapter_cell;  /* first cell of each chapter */
@@ -85,6 +87,10 @@ void dvd_close(dvd_disc *d);
 
 /* Index of the longest title, the main feature on most discs, or -1. */
 int dvd_longest_title(const dvd_disc *d);
+
+/* Points the title's angle-block cells at the sectors of angle 1..angles (the first one for a
+   block with fewer). */
+void dvd_title_set_angle(dvd_title *t, int angle);
 
 /* Disc sector of a title's cell sector. */
 static inline uint32_t dvd_sector(const dvd_disc *d, const dvd_title *t, uint32_t rel)

@@ -137,7 +137,7 @@ typedef struct sub_unit {
     uint8_t data[];
 } sub_unit;
 
-enum { ROW_AUDIO, ROW_SUBTITLES, ROW_SCREEN, ROW_CHAPTER, MENU_ROWS };
+enum { ROW_AUDIO, ROW_SUBTITLES, ROW_ANGLE, ROW_SCREEN, ROW_CHAPTER, MENU_ROWS };   /* Angle only for titles with several */
 
 typedef struct es_pkt {
     struct es_pkt *next;
@@ -222,6 +222,7 @@ struct dvdplay {
     int sub_shown;
     /* the options panel */
     int menu_open, menu_row, menu_chapter;
+    int angle;                  /* camera angle, 1-based, of p->t->angles */
     /* what plays: a title (base_lba is its title set's VOB start), or with the disc's menus
        a program chain from the navigation machine (absolute sectors, base_lba 0) */
     uint32_t base_lba;
@@ -495,9 +496,32 @@ static void locate(dvdplay *p, uint64_t t, int *cell, uint32_t *sector)
     uint64_t into = t > p->cell_start[c] ? t - p->cell_start[c] : 0, first_ptm;
     *cell = c;
     *sector = cl->first;
-    /* An interleaved cell (an angle block) starts from its first unit: a sector found by
-       searching could belong to another angle. */
-    if (cl->interleaved || into < 45000 || nav_at_or_after(p, cl->first, cl->first, &first_ptm) != cl->first)
+    if (cl->interleaved) {
+        /* An angle block: a sector found by searching could belong to another angle, so walk
+           the angle's interleaved units from the first, through their links, to the last one
+           that starts at or before t. */
+        uint8_t s[UMD_SECTOR_SIZE];
+        uint32_t at = cl->first;
+        uint64_t first = NO_PTS;
+        for (int units = 0; units < 4000 && into >= 45000 && at <= cl->last; units++) {
+            uint32_t e, nx;
+            uint64_t ptm;
+            if (sector_read(p, p->base_lba + at, 1, s) < 0 || (ptm = nav_start(s)) == NO_PTS)
+                break;
+            if (first == NO_PTS)
+                first = ptm;
+            if (ptm < first || ptm - first > into)
+                break;
+            *sector = at;
+            if (!nav_ilvu(s, &e, &nx) || nx == 0 || nx == 0x7FFFFFFF)
+                break;
+            at += nx;
+        }
+        plat_log("dvd: seek into angle block cell %d: unit at sector %u (cell %u..%u)\n", c + 1, (unsigned)*sector,
+                 (unsigned)cl->first, (unsigned)cl->last);
+        return;
+    }
+    if (into < 45000 || nav_at_or_after(p, cl->first, cl->first, &first_ptm) != cl->first)
         return;
     uint64_t want = first_ptm + into;
     uint32_t lo = cl->first, hi = cl->last_vobu;      /* lo: a VOBU that starts at or before want */
@@ -1002,6 +1026,40 @@ static void seek_chapter(dvdplay *p, int step)
     toast(p, ICON_CHAPTERS, "Chapter %d", c + 1);
 }
 
+/* Whether the disc lets the user do this now (its prohibited user operations), as a DVD player
+   would; Skip clips lifts them, as it lifts a UMD's locked keys. Says so when it does not. */
+static int allowed(dvdplay *p, uint32_t uop)
+{
+    if (!p->nav || !(p->np.uops & uop) || settings_get()->skip_clips)
+        return 1;
+    toast(p, ICON_NONE, "Not allowed by the disc");
+    plat_log("dvd: the disc does not allow this now (operations %08x prohibited)\n", (unsigned)p->np.uops);
+    return 0;
+}
+
+/* Another camera angle, from where the picture is: the disc's menus pick the angle's cells
+   again; a title read straight points its angle-block cells at the angle's sectors. */
+static void cycle_angle(dvdplay *p, int dir)
+{
+    if (p->t->angles < 2 || !allowed(p, DVD_UOP_ANGLE_CHANGE))
+        return;
+    int a = (p->angle - 1 + dir + p->t->angles) % p->t->angles + 1;
+    if (p->nav) {
+        dvd_nav_set_angle(p->nav, a, current_cell(p), current_cell_ms(p));
+        int row = p->menu_row, chapter = p->menu_chapter;
+        if (!nav_next(p))
+            p->leave = 1;
+        p->menu_open = 1;           /* nav_next closes the panel; the choice was made in it */
+        p->menu_row = row;
+        p->menu_chapter = chapter;
+    } else {
+        p->angle = a;
+        dvd_title_set_angle(&p->disc.titles[p->ti], a);   /* p->t points at it */
+        seek_to(p, (int64_t)p->shown_pts);
+    }
+    toast(p, ICON_SCREEN, "Angle %d of %d", p->angle, p->t->angles);
+}
+
 static void audio_label(const dvdplay *p, int i, char *out, size_t size)
 {
     const dvd_audio *a = &p->vts->audio[i];
@@ -1118,14 +1176,23 @@ static void menu_input(dvdplay *p, uint32_t pressed)
         p->menu_open = 0;
         return;
     }
-    if (pressed & PLAT_BTN_UP)
-        p->menu_row = (p->menu_row + MENU_ROWS - 1) % MENU_ROWS;
-    if (pressed & PLAT_BTN_DOWN)
-        p->menu_row = (p->menu_row + 1) % MENU_ROWS;
+    int step = (pressed & PLAT_BTN_UP) ? -1 : (pressed & PLAT_BTN_DOWN) ? 1 : 0;
+    if (step) {
+        p->menu_row = (p->menu_row + MENU_ROWS + step) % MENU_ROWS;
+        if (p->menu_row == ROW_ANGLE && p->t->angles < 2)
+            p->menu_row = (p->menu_row + MENU_ROWS + step) % MENU_ROWS;
+    }
     if (dir) {
         switch (p->menu_row) {
-        case ROW_AUDIO: cycle_audio(p, dir); break;
-        case ROW_SUBTITLES: cycle_subtitles(p, dir); break;
+        case ROW_AUDIO:
+            if (allowed(p, DVD_UOP_AUDIO_CHANGE))
+                cycle_audio(p, dir);
+            break;
+        case ROW_SUBTITLES:
+            if (allowed(p, DVD_UOP_SUBP_CHANGE))
+                cycle_subtitles(p, dir);
+            break;
+        case ROW_ANGLE: cycle_angle(p, dir); break;
         case ROW_SCREEN:
             p->mode = (screen_mode)((p->mode + SCREEN_MODES + dir) % SCREEN_MODES);
             p->dirty = 1;
@@ -1136,7 +1203,7 @@ static void menu_input(dvdplay *p, uint32_t pressed)
         }
         p->toast[0] = 0;                /* the panel shows the value */
     }
-    if ((pressed & PLAT_BTN_CROSS) && p->menu_row == ROW_CHAPTER) {
+    if ((pressed & PLAT_BTN_CROSS) && p->menu_row == ROW_CHAPTER && allowed(p, DVD_UOP_CHAPTER_PLAY)) {
         seek_to(p, (int64_t)p->t->chapter_ms[p->menu_chapter] * 90);
         p->menu_open = 0;
         toast(p, ICON_CHAPTERS, "Chapter %d of %d", p->menu_chapter + 1, p->t->nchapters);
@@ -1165,12 +1232,14 @@ static int update_osd(dvdplay *p)
     v.menu_open = p->menu_open;
     if (p->menu_open) {
         plat_status st;
-        v.row_count = MENU_ROWS;
-        v.menu_row = p->menu_row;
+        int angle_row = p->t->angles > 1;
+        v.row_count = angle_row ? MENU_ROWS : MENU_ROWS - 1;
+        v.menu_row = p->menu_row - (!angle_row && p->menu_row > ROW_ANGLE);
         snprintf(v.header, sizeof v.header, "SETTINGS");
         snprintf(v.cross_hint, sizeof v.cross_hint, "Go to chapter");
         v.rows[ROW_AUDIO].icon = ICON_AUDIO;
         v.rows[ROW_SUBTITLES].icon = ICON_SUBTITLES;
+        v.rows[ROW_ANGLE].icon = ICON_SCREEN;
         v.rows[ROW_SCREEN].icon = ICON_SCREEN;
         v.rows[ROW_CHAPTER].icon = ICON_CHAPTERS;
         snprintf(v.rows[ROW_AUDIO].label, sizeof v.rows[0].label, "Audio");
@@ -1185,6 +1254,10 @@ static int update_osd(dvdplay *p)
         snprintf(v.rows[ROW_CHAPTER].label, sizeof v.rows[0].label, "Chapter");
         format_time(a, sizeof a, (uint64_t)p->t->chapter_ms[p->menu_chapter] * 90);
         snprintf(v.rows[ROW_CHAPTER].value, sizeof v.rows[0].value, "%d  %s", p->menu_chapter + 1, a);
+        snprintf(v.rows[ROW_ANGLE].label, sizeof v.rows[0].label, "Angle");
+        snprintf(v.rows[ROW_ANGLE].value, sizeof v.rows[0].value, "%d of %d", p->angle, p->t->angles);
+        if (!angle_row)
+            memmove(&v.rows[ROW_ANGLE], &v.rows[ROW_ANGLE + 1], sizeof v.rows[0] * (MENU_ROWS - 1 - ROW_ANGLE));
         plat_get_status(&st);
         snprintf(v.clock, sizeof v.clock, "%02d:%02d", st.hour, st.minute);
         v.battery = st.battery;
@@ -1397,6 +1470,7 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     p->ti = opt->title >= 0 && opt->title < p->disc.ntitles ? opt->title
           : have_resume && re.title >= 0 && re.title < p->disc.ntitles ? re.title : dvd_longest_title(&p->disc);
     p->t = &p->disc.titles[p->ti];
+    p->angle = 1;
     p->vts = &p->disc.vts[p->t->vts];
     snprintf(p->name, sizeof p->name, "%s", p->vol.volume_id[0] ? p->vol.volume_id : "DVD");
     for (char *c = p->name; *c; c++)
@@ -1466,6 +1540,7 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
             p->base_lba = 0;
             p->t = NULL;
             dvd_nav_start(p->nav);
+            dvd_nav_seed(p->nav, (uint32_t)plat_time_us());
             p->vthread = plat_thread_start(video_main, p, "dvd video");
             if (!p->vthread || !nav_next(p)) {
                 dvdplay_close(p);
@@ -1530,13 +1605,15 @@ static int build_playlist(dvdplay *p)
     }
     dvd_title *t = &p->pl_title;
     t->ncells = n;
-    t->angles = 1;
+    t->angles = np->angles;
+    p->angle = np->angle;
     for (int i = 0; i < n; i++) {
         t->cells[i].first = np->cells[i].first;
         t->cells[i].last = np->cells[i].last;
         t->cells[i].last_vobu = np->cells[i].last_vobu;
         t->cells[i].ms = np->cells[i].ms;
         t->cells[i].interleaved = np->cells[i].interleaved;
+        t->cells[i].angles = 1;      /* the navigation machine gives the angle's own cells */
         p->cell_still[i] = np->cells[i].still;
         p->cell_cmd[i] = np->cells[i].cmd;
     }
@@ -1607,9 +1684,13 @@ static int nav_next(dvdplay *p)
     if (build_playlist(p) < 0)
         return 0;
     const nav_play *np = &p->np;
-    plat_log("dvd: %s vts %d pgc %d: %d cells, start cell %d\n",
+    plat_log("dvd: %s vts %d pgc %d: %d cells, start cell %d%s",
              np->domain == NAV_FP ? "first play" : np->domain == NAV_VMGM ? "VMG menu" : np->domain == NAV_VTSM ? "VTS menu" : "title",
-             np->vtsn, np->pgcn, np->ncells, np->start_cell + 1);
+             np->vtsn, np->pgcn, np->ncells, np->start_cell + 1, np->angles > 1 ? "" : "\n");
+    if (np->angles > 1)
+        plat_log(", angle %d of %d\n", np->angle, np->angles);
+    if (np->uops)
+        plat_log("dvd: the disc prohibits operations %08x here\n", (unsigned)np->uops);
     p->video_w = np->width;
     p->video_h = np->height;
     p->sar_w = (np->wide ? 16 : 4) * np->height;
@@ -1626,6 +1707,11 @@ static int nav_next(dvdplay *p)
     p->holding = 0;
     p->skip = 0;
     p->menu_open = 0;
+    if (p->paused) {
+        p->paused = 0;              /* a menu, or the film again, plays: a pause does not carry over */
+        if (p->audio_open)
+            plat_audio_pause(0);
+    }
     seek_to(p, (int64_t)(p->cell_start[np->start_cell] + (uint64_t)np->start_ms * 90));
     threads_start_reader(p);
     return p->reader != NULL;
@@ -1760,7 +1846,7 @@ static void play_input(dvdplay *p, uint32_t pressed)
 {
     if (pressed)
         p->bar_until = plat_time_us() + BAR_US;
-    if (pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) {
+    if ((pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) && (p->paused || allowed(p, DVD_UOP_PAUSE))) {
         p->paused = !p->paused;
         toast(p, p->paused ? ICON_PAUSE : ICON_PLAY, p->paused ? "Paused" : "Play");
         if (p->has_audio)
@@ -1770,14 +1856,15 @@ static void play_input(dvdplay *p, uint32_t pressed)
             p->wall_base_pts = p->shown_pts;
         }
     }
-    if (pressed & (PLAT_BTN_RIGHT | PLAT_BTN_LEFT)) {
+    if ((pressed & (PLAT_BTN_RIGHT | PLAT_BTN_LEFT)) &&
+        allowed(p, DVD_UOP_TIME_SEARCH | ((pressed & PLAT_BTN_RIGHT) ? DVD_UOP_FORWARD_SCAN : DVD_UOP_BACKWARD_SCAN))) {
         int dir = (pressed & PLAT_BTN_RIGHT) ? 1 : -1;
         seek_to(p, (int64_t)p->shown_pts + dir * SEEK_STEP);
         toast(p, dir > 0 ? ICON_FORWARD : ICON_BACK, dir > 0 ? "+10 s" : "-10 s");
     }
-    if (pressed & PLAT_BTN_UP)
+    if ((pressed & PLAT_BTN_UP) && allowed(p, DVD_UOP_NEXT_PG))
         seek_chapter(p, 1);
-    if (pressed & PLAT_BTN_DOWN)
+    if ((pressed & PLAT_BTN_DOWN) && allowed(p, DVD_UOP_PREV_PG))
         seek_chapter(p, -1);
     if (pressed & PLAT_BTN_TRIANGLE) {
         p->menu_open = 1;
@@ -1819,10 +1906,11 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
             button_input(p, pressed);
         else if ((pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) && p->holding)
             p->skip = 1;             /* a still picture: go on to the next cell */
-        else if ((pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) && !skip_clip(p))
+        else if ((pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) && allowed(p, DVD_UOP_NEXT_PG) && !skip_clip(p))
             p->leave = 1;            /* a clip: skip all of it */
         if (pressed & PLAT_BTN_CIRCLE) {
-            if (dvd_nav_resume(p->nav)) {
+            /* ○ never traps: where the disc does not allow a resume, it leaves the disc */
+            if ((!(p->np.uops & DVD_UOP_RESUME) || settings_get()->skip_clips) && dvd_nav_resume(p->nav)) {
                 if (!nav_next(p))
                     p->leave = 1;
             } else {
@@ -1836,6 +1924,9 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
         }
     } else if (p->menu_open) {
         menu_input(p, pressed);
+    } else if (p->nav && (pressed & PLAT_BTN_CIRCLE) && (p->np.uops & (DVD_UOP_ROOT_MENU | DVD_UOP_TITLE_MENU)) &&
+               !settings_get()->skip_clips) {
+        p->leave = 1;                /* the disc does not allow its menu here: ○ leaves the disc */
     } else if (p->nav && (pressed & PLAT_BTN_CIRCLE)) {
         /* in a film: ○ calls the disc's menu (the root menu, else the title menu) */
         dvd_nav_set_position(p->nav, current_cell(p), current_cell_ms(p));

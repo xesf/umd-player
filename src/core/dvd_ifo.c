@@ -160,14 +160,27 @@ static int add_pgc(dvd_title *t, const ifo *f, uint32_t pgc, cellmap *m)
         int block_mode = c[0] >> 6, block_type = c[0] >> 4 & 3;
 
         m->keep[i] = t->ncells;
-        if (block_type == 1 && block_mode != 1) /* an angle block: keep its first cell only */
+        if (block_type == 1 && block_mode != 1) {  /* a later angle of an angle block */
+            dvd_cell *d = t->ncells > m->base ? &t->cells[t->ncells - 1] : NULL;
+            if (d && d->angles < 9) {
+                d->angle[d->angles].first = be32(c + 8);
+                d->angle[d->angles].last_vobu = be32(c + 0x10);
+                d->angle[d->angles].last = be32(c + 0x14);
+                d->angles++;
+            }
             continue;
+        }
         dvd_cell *d = &t->cells[t->ncells++];
+        memset(d, 0, sizeof *d);
         d->ms = dvd_bcd_time_ms(c + 4, NULL);
         d->first = be32(c + 8);
         d->last_vobu = be32(c + 0x10);
         d->interleaved = c[0] >> 2 & 1;
         d->last = be32(c + 0x14);
+        d->angles = 1;
+        d->angle[0].first = d->first;
+        d->angle[0].last = d->last;
+        d->angle[0].last_vobu = d->last_vobu;
     }
     m->keep[ncells] = t->ncells;
     return 0;
@@ -346,6 +359,17 @@ void dvd_close(dvd_disc *d)
     free(d->titles);
     free(d->vts);
     memset(d, 0, sizeof *d);
+}
+
+void dvd_title_set_angle(dvd_title *t, int angle)
+{
+    for (int i = 0; i < t->ncells; i++) {
+        dvd_cell *c = &t->cells[i];
+        int k = angle >= 1 && angle <= c->angles ? angle - 1 : 0;
+        c->first = c->angle[k].first;
+        c->last = c->angle[k].last;
+        c->last_vobu = c->angle[k].last_vobu;
+    }
 }
 
 int dvd_longest_title(const dvd_disc *d)

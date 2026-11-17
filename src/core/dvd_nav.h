@@ -55,13 +55,31 @@ typedef struct nav_play {              /* what the player must play now */
                                           or a missing stream). Menus: the first present stream of each. */
     int subp_shown;                    /* SPRM2 bit 6: display subtitles (else only forced/menu highlights) */
     int wide, pal, width, height;      /* video attributes of this domain's VOBs */
+    uint32_t uops;                     /* user operations the disc prohibits here (DVD_UOP_*): the PGC's,
+                                          and for a title its title-table flags */
+    int angles;                        /* camera angles of a title (1 for menus), angle = SPRM3 */
+    int angle;
 } nav_play;
+
+/* Prohibited user operations, bits of the PGC's, the title's and each VOBU's UOP field. The
+   VOBU's (PCI vobu_uop_ctl) are not read. */
+enum {
+    DVD_UOP_TIME_PLAY = 1u << 0, DVD_UOP_CHAPTER_PLAY = 1u << 1, DVD_UOP_TITLE_PLAY = 1u << 2,
+    DVD_UOP_STOP = 1u << 3, DVD_UOP_GO_UP = 1u << 4, DVD_UOP_TIME_SEARCH = 1u << 5,
+    DVD_UOP_PREV_PG = 1u << 6, DVD_UOP_NEXT_PG = 1u << 7, DVD_UOP_FORWARD_SCAN = 1u << 8,
+    DVD_UOP_BACKWARD_SCAN = 1u << 9, DVD_UOP_TITLE_MENU = 1u << 10, DVD_UOP_ROOT_MENU = 1u << 11,
+    DVD_UOP_SUBP_MENU = 1u << 12, DVD_UOP_AUDIO_MENU = 1u << 13, DVD_UOP_ANGLE_MENU = 1u << 14,
+    DVD_UOP_CHAPTER_MENU = 1u << 15, DVD_UOP_RESUME = 1u << 16, DVD_UOP_BUTTON = 1u << 17,
+    DVD_UOP_STILL_OFF = 1u << 18, DVD_UOP_PAUSE = 1u << 19, DVD_UOP_AUDIO_CHANGE = 1u << 20,
+    DVD_UOP_SUBP_CHANGE = 1u << 21, DVD_UOP_ANGLE_CHANGE = 1u << 22
+};
 
 typedef struct dvd_nav dvd_nav;
 
 dvd_nav *dvd_nav_open(iso_volume *v);            /* reads VIDEO_TS.IFO; NULL if not DVD-Video */
 void dvd_nav_close(dvd_nav *n);
 void dvd_nav_start(dvd_nav *n);                  /* reset registers, go to First Play */
+void dvd_nav_seed(dvd_nav *n, uint32_t seed);     /* random numbers (SetRnd, random and shuffle play); after start */
 
 /* Runs commands until there is a PGC to play. 1: *out filled. 0: the disc stopped (Exit, or
    nothing playable). -1: damaged (see dvd_nav_error); also when a command sequence runs more
@@ -107,6 +125,10 @@ void dvd_nav_set_streams(dvd_nav *n, int audio, int subp);
    mode up. Returns 1 when the timer ran out in a title and linked to SPRM10's PGC (call
    dvd_nav_play), else 0. */
 int dvd_nav_tick(dvd_nav *n, int seconds);
+
+/* The user picked another camera angle (SPRM3, 1..9) while the title plays at cell / ms_in_cell:
+   call dvd_nav_play, which gives the PGC again with that angle's cells, from that point. */
+void dvd_nav_set_angle(dvd_nav *n, int angle, int cell, uint32_t ms_in_cell);
 
 uint16_t dvd_nav_sprm(const dvd_nav *n, int i);  /* for SPRM8 (highlighted button) etc. */
 void dvd_nav_set_button(dvd_nav *n, int button); /* the player moved the highlight: SPRM8 = button*1024 */

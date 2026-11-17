@@ -74,6 +74,8 @@ struct dvd_nav {
     uint8_t idx_of[256];     /* PGC cell number (1-based) -> cells[] index */
     int nprog;
     uint8_t prog[256];
+    int rnd_left;            /* random and shuffle PGCs: programs still to play after this one */
+    uint8_t rnd_done[32];    /* shuffle: programs played, one bit each */
 
     void (*trace)(void *user, const char *line);
     void *trace_user;
@@ -1024,6 +1026,24 @@ static void build_cells(dvd_nav *n)
     }
 }
 
+/* Random and shuffle PGCs: the next program to play, 0-based. Shuffle plays each once (all
+   of them again once every one has played). */
+static int pick_program(dvd_nav *n)
+{
+    int k = (int)(rnd(n) % (uint32_t)n->nprog);
+    if (n->pg.g[0xA3] & 0x80) {
+        int left = 0;
+        for (int i = 0; i < n->nprog; i++)
+            left += !(n->rnd_done[i >> 3] >> (i & 7) & 1);
+        if (!left)
+            memset(n->rnd_done, 0, sizeof n->rnd_done);
+        while (n->rnd_done[k >> 3] >> (k & 7) & 1)
+            k = (k + 1) % n->nprog;
+        n->rnd_done[k >> 3] |= (uint8_t)(1 << (k & 7));
+    }
+    return k;
+}
+
 static int enter_pgc(dvd_nav *n, nav_domain d, int vtsn, int pgcn, int start_pg)
 {
     uint8_t cat;
@@ -1058,6 +1078,16 @@ static int enter_pgc(dvd_nav *n, nav_domain d, int vtsn, int pgcn, int start_pg)
     n->state = ST_PRE;
     n->entered = 1;
     set_cell(n, start_pg >= 1 && start_pg <= n->nprog ? n->prog[start_pg - 1] : 0);
+    n->rnd_left = 0;
+    if (pg.g[0xA3] && n->nprog > 1) {
+        /* random or shuffle: as many programs as the PGC says, in a random order */
+        int count = pg.g[0xA3] & 0x7F;
+        memset(n->rnd_done, 0, sizeof n->rnd_done);
+        n->rnd_left = (count ? count : n->nprog) - 1;
+        if (start_pg < 1)
+            set_cell(n, n->prog[pick_program(n)]);
+        tracef(n, "%s play of %d programs", pg.g[0xA3] & 0x80 ? "shuffle" : "random", n->rnd_left + 1);
+    }
     if (n->dom == NAV_FP)
         tracef(n, "enter FP: %d cells, %d pre, %d post, %d cell commands", n->ncells, pg.npre, pg.npost, pg.ncmd);
     else
@@ -1391,6 +1421,19 @@ static void fill(dvd_nav *n, nav_play *o)
     o->nprograms = n->nprog;
     o->program_cell = n->prog;
     o->pgc_still = g[0xA2];
+    o->uops = be32(g + 8);
+    o->angles = 1;
+    if (n->dom == NAV_VTST && n->ttn) {
+        uint32_t tt = be32(n->vmg.p + 0xC4) * SECTOR, e = tt + 8 + 12 * (uint32_t)(n->ttn - 1);
+        if (in(&n->vmg, e, 12)) {
+            if (n->vmg.p[e] & 1)
+                o->uops |= DVD_UOP_TIME_PLAY | DVD_UOP_TIME_SEARCH;
+            if (n->vmg.p[e] & 2)
+                o->uops |= DVD_UOP_CHAPTER_PLAY;
+            o->angles = n->vmg.p[e + 1] ? n->vmg.p[e + 1] : 1;
+        }
+    }
+    o->angle = n->sprm[3] >= 1 && n->sprm[3] <= o->angles ? n->sprm[3] : 1;
     for (int i = 0; i < 16; i++)
         o->palette[i] = be32(g + 0xA4 + 4 * i) & 0xFFFFFF;
 
@@ -1442,6 +1485,11 @@ static void fill(dvd_nav *n, nav_play *o)
                 o->subp = i;
     }
     o->subp_shown = n->sprm[2] >> 6 & 1;
+}
+
+void dvd_nav_seed(dvd_nav *n, uint32_t seed)
+{
+    n->rng = seed ? seed : 0x2545F491u;     /* xorshift never leaves 0 */
 }
 
 int dvd_nav_play(dvd_nav *n, nav_play *out)
@@ -1551,6 +1599,21 @@ int dvd_nav_cell_done(dvd_nav *n, int cell, int *next_cell)
             return 0;
         }
     }
+    if (n->pg.g[0xA3] && n->nprog > 1) {
+        /* random or shuffle: at the end of a program, another one, until the count is played */
+        int pg = 0;
+        while (pg + 1 < n->nprog && n->prog[pg + 1] <= cell)
+            pg++;
+        int end = pg + 1 < n->nprog ? n->prog[pg + 1] : n->ncells;
+        if (cell + 1 >= end) {
+            if (n->rnd_left <= 0)
+                return 2;
+            n->rnd_left--;
+            set_cell(n, n->prog[pick_program(n)]);
+            *next_cell = n->cell;
+            return 1;
+        }
+    }
     if (cell + 1 < n->ncells) {
         set_cell(n, cell + 1);
         *next_cell = cell + 1;
@@ -1628,6 +1691,19 @@ void dvd_nav_set_position(dvd_nav *n, int cell, uint32_t ms_in_cell)
         update_title_regs(n);
     }
     n->pos_ms = ms_in_cell;
+}
+
+void dvd_nav_set_angle(dvd_nav *n, int angle, int cell, uint32_t ms_in_cell)
+{
+    if (angle < 1 || angle > 9)
+        return;
+    n->sprm[3] = (uint16_t)angle;
+    if (n->state == ST_PLAY && cell >= 0 && cell < n->ncells) {
+        n->cell = cell;
+        n->start_ms = ms_in_cell;
+        n->pos_ms = ms_in_cell;
+        update_title_regs(n);
+    }
 }
 
 void dvd_nav_set_streams(dvd_nav *n, int audio, int subp)

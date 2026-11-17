@@ -107,7 +107,7 @@ On the Mac (one Intel core), the decoder runs at 466 fps on `interlaced.vob` wit
 | *Mad Max* (PAL, 6.0 Mbit/s) | 25 | 89.8 fps | 18.9 fps | 52.7 fps (47%) | 69.5 fps (36%) |
 | *Star Wars* (PAL, 6.4 Mbit/s) | 25 | 85.6 fps | 16.7 fps | 49.7 fps (50%) | 65.7 fps (38%) |
 
-With 3 threads no frame was late at 444 MHz, and none at 333 MHz on the worst case. Our decoder is about half as fast as FFmpeg's, which uses NEON assembly for the IDCT and motion compensation. That is inside the 3x margin of the Phase 0 decision. DVD playback starts at 444 MHz, which leaves more than half of each core for audio, demuxing, and drawing. NEON versions of the IDCT, motion compensation, and block adding come later, to bring playback down to 333 MHz.
+With 3 threads no frame was late at 444 MHz, and none at 333 MHz on the worst case. Our decoder is about half as fast as FFmpeg's, which uses NEON assembly for the IDCT and motion compensation. That is inside the 3x margin of the Phase 0 decision. DVD playback starts at 333 MHz (`PLAT_POWER_PLAYBACK`) and moves to 444 MHz for the rest of the disc when more than 2 frames come late or more than 4 are dropped in 10 s. `mpeg2dec.c` is built with `-O3` on the Vita. On the Vita at 333 MHz (log of 2026-11-17, *Star Wars*' menus and opening): 24.7 to 25 frames a second shown, decode 9 to 12 ms a frame on 3 cores. One 10 s period dropped 7 frames while decode stayed at 8.4 ms and the queues ran low (0.3 MB of video, 0.55 s of sound), which points at a slow read from the memory card, not the decoder; that period moved playback to 444 MHz. NEON versions of the IDCT and motion compensation are not needed on this evidence. A whole film at 333 MHz is still to be measured.
 
 Write `src/core/mpeg2dec.c` in C99, with slice threading from the start (Phase 0 showed that one core at 333 MHz is not enough), and NEON intrinsics for the IDCT and motion compensation if the speed needs them (intrinsics are compiler built-ins, not a library). It covers MPEG-2 Main profile at Main level: frame and field pictures, field and frame prediction, dual prime, and the `repeat_first_field` and `top_field_first` flags.
 
@@ -145,7 +145,9 @@ On the Vita (log of 2026-11-16, *Mad Max*, 444 MHz): 24.0 to 24.6 frames a secon
 
 Added since: subtitles (`src/core/dvd_spu.c`, Phase 5), an options panel (audio, subtitles, screen, chapter), LPCM (`dvd_lpcm.c`, identical to FFmpeg), MPEG-1 Layer II (`mp2dec.c`, 62 dB from FFmpeg), DTS (a port of FFmpeg's core decoder in `src/core/dca/`, 137 dB from FFmpeg), the settings' audio, subtitle and screen defaults, and line-doubled fields for interlaced pictures on the Vita.
 
-Not done yet: DVD menus (the title list and L/R stand in for them), covers in the library, UDF-only images, and the NEON work to play at 333 MHz. *Mad Max*'s IFO lists a DTS stream that no title uses, so DTS has been tested with stream files only, not inside a DVD.
+Since then: DVD menus (Phase 6), covers in the library (a frame from the longest title), UDF-only images (`src/core/udf.c`, UDF 1.02, used when an image has no ISO 9660 file system), playback at 333 MHz (Phase 2), and a camera angle row in the options panel for titles with several angles (2026-11-17). Changing the angle restarts reading at the angle's interleaved unit that holds the current time: the seek follows the angle's unit links from the cell's first unit, since a sector found by a search could belong to another angle (*Star Wars*' opening, both with and without the disc's menus, verified on the Mac). With "Skip clips", ✕ or START ends a title shorter than 15 minutes and a whole menu clip, as on a UMD.
+
+Not tested yet: NTSC discs (both test discs are PAL, so 29.97 fps and 3:2 pulldown ran on the generated samples only), DTS inside a DVD (*Mad Max*'s IFO lists a DTS stream that no title uses, so DTS has been tested with stream files only), and field pictures and dual prime on real discs (both films are progressive).
 
 
 Add a DVD source behind `src/core/umd_source.h`, so that the library, the title list, the chapters, and the options panel work as they do for UMDs.
@@ -174,7 +176,13 @@ Status: with "Start with: Disc", a DVD plays through its own menus.
 
 Since: angle blocks play the angle in SPRM3 (Star Wars picks its opening text's language that way); of several button groups, the one for a 16:9 screen is used (the group types are flags: 1 for 16:9, 2 letterbox, 4 pan and scan); with subtitles off, a forced subtitle stream (extension 9) still shows, in the audio's language (Star Wars' cantina scene, about 2876 s into the title).
 
-Not done: parental management and user-operation prohibitions (ignored), and random and shuffle playback (played in order).
+User-operation prohibitions (2026-11-17): `dvd_nav` gives each PGC's prohibited operations, with the title table's time and chapter flags for titles, as `nav_play.uops`. The player refuses pause, ←/→, ↑/↓, chapter jumps, track, subtitle and angle changes, and skipping a menu clip when the disc prohibits them, and says "Not allowed by the disc". "Skip clips" lifts them, as it lifts a UMD's locked keys. ○ never traps: where the disc prohibits its menu or a resume, ○ leaves the disc. The VOBUs' own prohibitions (PCI `vobu_uop_ctl`) are not read. Neither test disc prohibits anything, so this path is checked by reading only.
+
+Random and shuffle PGCs (2026-11-17): the PGC's program playback mode (offset 0xA3) is followed. Random plays the given number of programs, each picked at random; shuffle plays each program once in a random order. The random numbers are seeded from the clock when the disc starts. No test disc has such a PGC.
+
+Not done: parental management. The parental level (SPRM13) is 15, no limit, so a disc plays its default version, and `SetTmpPML` always succeeds. 4:3 output (letterbox and pan-and-scan menus and subtitles) is not done either: the Vita's screen is 16:9, so the 16:9 versions are always used.
+
+Fixed (2026-11-17): on the Vita, the subtitle layer was 720x480 at most, so PAL menu pictures (720x576) were dropped and no highlight showed. A pause no longer carries over into a menu or back into the film.
 
 ### Phase 6 (original plan text)
 
