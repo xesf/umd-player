@@ -33,6 +33,7 @@
 #define TOAST_US     2000000
 #define BAR_US       3000000
 #define SEEK_STEP    (10 * 90000)
+#define CLIP_MAX     (15ull * 60 * 90000)   /* longer titles are films or episodes: Skip clips leaves them */
 #define NO_PTS       UINT64_MAX
 #define UI_W         960
 #define UI_H         544
@@ -1630,6 +1631,17 @@ static int nav_next(dvdplay *p)
     return p->reader != NULL;
 }
 
+/* Ends the program chain now, as if it had played through: its post commands say what is next.
+   Returns 0 when the disc stopped. */
+static int skip_clip(dvdplay *p)
+{
+    plat_log("dvd: skipping %s pgc %d\n", p->np.domain == NAV_VTST ? "title" : "menu", p->np.pgcn);
+    p->holding = 0;
+    p->skip = 0;
+    dvd_nav_pgc_done(p->nav);
+    return nav_next(p);
+}
+
 /* The cell the reader stopped after has been shown (and its still time is over). */
 static int nav_cell_end(dvdplay *p)
 {
@@ -1805,8 +1817,10 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
         /* a menu: buttons, or × to skip a clip without them; ○ goes back to the film */
         if (p->hli_on)
             button_input(p, pressed);
-        else if (pressed & PLAT_BTN_CROSS)
-            p->skip = 1;
+        else if ((pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) && p->holding)
+            p->skip = 1;             /* a still picture: go on to the next cell */
+        else if ((pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) && !skip_clip(p))
+            p->leave = 1;            /* a clip: skip all of it */
         if (pressed & PLAT_BTN_CIRCLE) {
             if (dvd_nav_resume(p->nav)) {
                 if (!nav_next(p))
@@ -1833,6 +1847,12 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
         }
     } else if (p->nav && p->hli_on) {
         button_input(p, pressed);    /* buttons over a film */
+    } else if (p->nav && settings_get()->skip_clips && (pressed & (PLAT_BTN_CROSS | PLAT_BTN_START)) &&
+               p->cell_start[p->t->ncells] < CLIP_MAX) {
+        /* the Skip clips setting, as on a UMD: × or START ends a title that is not a film
+           (a warning, a logo, a trailer); the disc goes on as if it had played to its end */
+        if (!skip_clip(p))
+            p->leave = 1;
     } else {
         if (p->nav)
             pressed &= ~(uint32_t)(PLAT_BTN_L | PLAT_BTN_R);   /* titles change through the menus */

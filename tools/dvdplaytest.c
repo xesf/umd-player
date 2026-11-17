@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "../src/app/dvdplay.h"
+#include "../src/app/settings.h"
 #include "../src/platform/platform.h"
 
 extern uint32_t null_presents;
@@ -41,6 +42,8 @@ int main(int argc, char **argv)
         opt.start = (uint64_t)(atof(getenv("DVD_START")) * 90000);
     if (getenv("DVD_MENUS"))
         opt.menus = 1;
+    if (getenv("DVD_SKIP"))
+        settings_get()->skip_clips = 1;
     if (getenv("DVD_SUB"))
         opt.subtitle = atoi(getenv("DVD_SUB"));
     if (argc > 3 && !strchr(argv[3], ':')) {
