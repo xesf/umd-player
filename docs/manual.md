@@ -132,7 +132,7 @@ When you leave a disc, it saves its own place, as on a PSP. The next time, the d
 
 ## DVDs
 
-DVD images play the same way, with the same buttons. With "Start with: Disc", the DVD's own menus run: the D-pad moves the highlight, ✕ chooses, ○ during the film opens the disc's menu, and ○ in a menu goes back to the film. In a menu clip with no items, ✕ skips the clip.
+DVD images play the same way, with the same buttons. With "Start with: Disc", the DVD's own menus run: the D-pad moves the highlight, ✕ chooses, ○ during the film opens the disc's menu, and ○ in a menu goes back to the film. In a menu clip with no items, ✕ skips the clip. Select, or holding ○ for 1.5 seconds, goes back to the library from anywhere on the disc.
 
 On a DVD the options panel has an Angle row when the film was shot from several camera angles. Left and Right change the angle where the film is.
 

@@ -33,6 +33,7 @@
 #define TOAST_US     2000000
 #define BAR_US       3000000
 #define SEEK_STEP    (10 * 90000)
+#define QUIT_HOLD    1500000            /* us ○ is held to leave the disc, as for a UMD */
 #define CLIP_MAX     (15ull * 60 * 90000)   /* longer titles are films or episodes: Skip clips leaves them */
 #define NO_PTS       UINT64_MAX
 #define UI_W         960
@@ -199,6 +200,7 @@ struct dvdplay {
     int shown_interlaced;
     int started;                /* a picture is out since the last seek */
     int paused, leave, next_title, finished;
+    uint64_t circle_since;      /* when ○ was pressed and held (held 1.5 s, it leaves the disc) */
     uint64_t wall_base_us, wall_base_pts;
     screen_mode mode;
     canvas ui;
@@ -272,6 +274,7 @@ static void toast(dvdplay *p, icon_id icon, const char *fmt, ...)
 /* ---- reader thread ---- */
 
 typedef struct reader_state {
+    uint32_t gen;               /* the seek the reader is serving */
     ac3dec *ac3;
     mp2dec *mp2;
     dtsdec *dts;
@@ -321,6 +324,20 @@ static uint64_t nav_start_uops(const uint8_t *s, uint32_t *uops)
     return (uint64_t)pci[12] << 24 | (uint64_t)pci[13] << 16 | (uint64_t)pci[14] << 8 | pci[15];
 }
 
+/* The start and end times of the VOBU a navigation pack starts, NO_PTS for other sectors. */
+static uint64_t nav_times(const uint8_t *s, uint64_t *end)
+{
+    uint64_t t = nav_start(s);
+    if (t != NO_PTS) {
+        uint32_t q = 14 + (s[13] & 7);
+        if (memcmp(s + q, "\0\0\1\xBB", 4) == 0)
+            q += 6 + (uint32_t)(s[q + 4] << 8 | s[q + 5]);
+        const uint8_t *pci = s + q + 7;
+        *end = (uint64_t)pci[16] << 24 | (uint64_t)pci[17] << 16 | (uint64_t)pci[18] << 8 | pci[19];
+    }
+    return t;
+}
+
 /* The interleaved unit a navigation pack starts (its DSI packet, sml_pbi): the unit's last
    sector and the start of the angle's next unit, relative to the pack. Returns 0 when the pack
    is not in an interleaved unit. */
@@ -339,6 +356,17 @@ static int nav_ilvu(const uint8_t *s, uint32_t *end_rel, uint32_t *next_rel)
         return 1;
     }
     return 0;
+}
+
+/* Waits, with the lock held, until n more frames fit in the ring. A chunk of sectors can bring
+   more sound than the reader's check before it left room for (a disc that packs its sound
+   densely), and dropping it would put the sound clock behind the pictures. Only while the sound
+   plays, so nothing waits for a ring that is not being emptied. */
+static void pcm_wait_room(dvdplay *p, const reader_state *rs, uint32_t n)
+{
+    while (p->pcm_count + n > PCM_FRAMES && p->audio_open && p->started && !p->audio_ended &&
+           rs->gen == p->gen && !p->quit && !p->reader_stop)
+        plat_cond_wait(p->cond, p->lock);
 }
 
 /* Writes one decoded AC-3 frame to the ring, keeping the ring's timeline continuous: small gaps
@@ -448,7 +476,8 @@ static void audio_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t
                 rs->s16[2 * i + 1] = (int16_t)(b > 32767 ? 32767 : b < -32768 ? -32768 : b);
             }
             plat_mutex_lock(p->lock);
-            if (fpts + frame_ticks >= p->target)
+            pcm_wait_room(p, rs, (uint32_t)frame_samples);
+            if (rs->gen == p->gen && fpts + frame_ticks >= p->target)
                 pcm_put(p, rs->s16, (uint32_t)frame_samples, fpts);
             plat_mutex_unlock(p->lock);
         }
@@ -470,7 +499,8 @@ static void lpcm_bytes(dvdplay *p, reader_state *rs, const uint8_t *d, uint32_t 
         pts = rs->next_apts;
     if (pts != NO_PTS && out > 0) {
         plat_mutex_lock(p->lock);
-        if (pts + (uint64_t)out * 15 / 8 >= p->target)
+        pcm_wait_room(p, rs, (uint32_t)out);
+        if (rs->gen == p->gen && pts + (uint64_t)out * 15 / 8 >= p->target)
             pcm_put(p, rs->s16, (uint32_t)out, pts);
         plat_mutex_unlock(p->lock);
         rs->next_apts = pts + (uint64_t)out * 15 / 8;
@@ -597,6 +627,7 @@ static void reader_main(void *user)
     int cell = 0, audio_id = -1, sub_id = -1;
     uint32_t sector = 0, ilvu_end = UINT32_MAX, ilvu_next = UINT32_MAX;
     int64_t offset = 0;
+    uint64_t last_end = NO_PTS;   /* the end time of the last VOBU read, as on the disc */
 
     if (!rs || !buf || !(rs->ac3 = ac3dec_open()) || !(rs->mp2 = mp2dec_open()) || !(rs->dts = dtsdec_open()))
         goto out;
@@ -607,6 +638,7 @@ static void reader_main(void *user)
             break;
         if (gen != p->gen) {
             gen = p->gen;
+            rs->gen = gen;
             uint64_t target = p->target;
             audio_id = p->audio_index >= 0 ? p->t->audio_id[p->audio_index] : -1;
             sub_id = p->nav && p->np.domain != NAV_VTST ? p->menu_sub
@@ -628,6 +660,7 @@ static void reader_main(void *user)
             if (sector_read(p, (p->base_lba + p->t->cells[cell].first), 1, s) == 0)
                 s_ptm = nav_start(s);
             offset = s_ptm == NO_PTS ? 0 : (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
+            last_end = NO_PTS;
             plat_mutex_lock(p->lock);
             continue;
         }
@@ -650,11 +683,20 @@ static void reader_main(void *user)
             const uint8_t *s = buf + k * UMD_SECTOR_SIZE;
             uint32_t pos = 0;
             ps_packet pk;
+            uint64_t v_end, v_start = nav_times(s, &v_end);
             if (sector + k == cl->first) {
-                uint64_t s_ptm = nav_start(s);
-                if (s_ptm != NO_PTS)
-                    offset = (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
+                if (v_start != NO_PTS)
+                    offset = (int64_t)p->cell_start[cell] - (int64_t)v_start;
+            } else if (v_start != NO_PTS && last_end != NO_PTS && !cl->interleaved &&
+                       ((int64_t)v_start - (int64_t)last_end > 45000 || (int64_t)last_end - (int64_t)v_start > 45000)) {
+                /* The disc's clock jumps inside the cell (Ruin Explorers' menus start with the end
+                   of their loop): keep the timeline going on from the VOBU before. */
+                plat_log("dvd: time stamps jump from %.3f to %.3f s in cell %d\n", last_end / 90000.0,
+                         v_start / 90000.0, cell + 1);
+                offset += (int64_t)last_end - (int64_t)v_start;
             }
+            if (v_start != NO_PTS)
+                last_end = v_end;
             uint32_t vu;
             uint64_t vs = p->nav ? nav_start_uops(s, &vu) : NO_PTS;
             if (vs != NO_PTS && vu != p->uq_last) {
@@ -1946,6 +1988,23 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
     uint64_t now = 0, t = plat_time_us();
     int new_frame = 0;
 
+    /* Select, or holding ○, leaves the disc, as for a UMD (○ alone can loop: a disc's menu
+       resumes a clip that calls the menu again) */
+    if (pressed & PLAT_BTN_SELECT)
+        p->leave = 1;
+    if (plat_buttons() & PLAT_BTN_CIRCLE) {
+        if (!p->circle_since)
+            p->circle_since = t;
+        else if (t - p->circle_since > QUIT_HOLD)
+            p->leave = 1;
+    } else {
+        p->circle_since = 0;
+    }
+    if (p->leave) {
+        save_resume(p);
+        return 0;
+    }
+
     if (p->nav && p->np.domain != NAV_VTST && !p->menu_open) {
         /* a menu: buttons, or × to skip a clip without them; ○ goes back to the film */
         if (p->hli_on)
@@ -2017,6 +2076,16 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
             p->wall_base_pts = p->shown_pts;
             new_frame = 1;
             p->stats.shown++;
+            plat_cond_broadcast(p->cond);
+        } else if (p->has_audio && p->pcm_timeline && p->pcm_count > PCM_FRAMES - 3 * AC3_FRAME_SAMPLES) {
+            /* The sound has filled its ring before any picture came (a menu that starts with
+               its music alone): let the sound go, the picture shows when its time comes. */
+            p->started = 1;
+            p->audio_go = 1;
+            p->shown_pts = p->pcm_start_pts;
+            p->wall_base_us = t;
+            p->wall_base_pts = p->shown_pts;
+            plat_log("dvd: sound before the first picture, starting with the sound\n");
             plat_cond_broadcast(p->cond);
         }
     } else if (running && !p->paused) {

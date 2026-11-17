@@ -1191,6 +1191,8 @@ static void unit(mpeg2dec *d, uint32_t o, uint32_t e)
 
 /* ---- public API ---- */
 
+static void end_sequence(mpeg2dec *d);
+
 mpeg2dec *mpeg2dec_open(void)
 {
     mpeg2dec *d;
@@ -1268,6 +1270,11 @@ int mpeg2dec_feed(mpeg2dec *d, const uint8_t *data, uint32_t size, uint64_t pts)
             if (d->unit >= 0)
                 unit(d, (uint32_t)d->unit, i);
             d->unit = (int)i;
+            if (d->data[i + 3] == 0xB7) {
+                /* sequence end: nothing follows to push the last picture out (a menu's still) */
+                d->unit = -1;
+                end_sequence(d);
+            }
             i += 4;
         } else {
             i++;
@@ -1295,6 +1302,17 @@ int mpeg2dec_feed(mpeg2dec *d, const uint8_t *data, uint32_t size, uint64_t pts)
     return d->err[0] ? -1 : 0;
 }
 
+/* The last pictures out: the open one decoded, the reference held back for display order. */
+static void end_sequence(mpeg2dec *d)
+{
+    if (d->pic_open)
+        decode_picture(d);
+    if (d->cur >= 0)
+        frame_done(d);
+    queue_out(d, d->ref[1]);
+    d->ref[0] = d->ref[1] = -1;
+}
+
 void mpeg2dec_flush(mpeg2dec *d)
 {
     release_outputs(d);
@@ -1302,12 +1320,7 @@ void mpeg2dec_flush(mpeg2dec *d)
         unit(d, (uint32_t)d->unit, d->len);
         d->unit = -1;
     }
-    if (d->pic_open)
-        decode_picture(d);
-    if (d->cur >= 0)
-        frame_done(d);
-    queue_out(d, d->ref[1]);
-    d->ref[0] = d->ref[1] = -1;
+    end_sequence(d);
 }
 
 int mpeg2dec_output(mpeg2dec *d, mpeg2dec_frame *out)
