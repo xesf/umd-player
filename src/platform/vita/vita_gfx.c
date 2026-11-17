@@ -22,7 +22,7 @@
 #define PATCHER_BUFFER (64 * 1024)
 #define PATCHER_USSE   (64 * 1024)
 #define OVERLAY_MAX_W  720
-#define OVERLAY_MAX_H  480
+#define OVERLAY_MAX_H  576     /* PAL DVD subpictures (menus cover the whole picture) */
 #define VERTICES       16             /* 4 per layer: video, scanlines, subtitle, UI */
 #define SPRITES_MAX    512            /* menu pictures drawn in one frame */
 #define TEX_CACHE      384            /* menu pictures kept in GPU memory */
