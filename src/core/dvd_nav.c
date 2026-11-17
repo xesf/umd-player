@@ -1712,7 +1712,7 @@ void dvd_nav_set_streams(dvd_nav *n, int audio, int subp)
         n->sprm[1] = (uint16_t)audio;
     if (subp >= 0 && subp < 32)
         n->sprm[2] = (uint16_t)(subp | 0x40);
-    else
+    else if (subp == -1)
         n->sprm[2] &= (uint16_t)~0x40;
 }
 

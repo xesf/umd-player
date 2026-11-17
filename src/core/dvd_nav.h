@@ -117,8 +117,9 @@ int dvd_nav_resume(dvd_nav *n);
 /* Called by the player while a title plays, so a later CallSS can resume there. */
 void dvd_nav_set_position(dvd_nav *n, int cell, uint32_t ms_in_cell);
 
-/* User choices: set SPRM1/2 (logical audio index, subtitle index or -1 off: SPRM2 keeps its
-   stream number and loses the display bit, so forced subtitles still show). */
+/* User choices: set SPRM1/2. audio: logical index, or -1 to keep it. subp: index, -1 off (SPRM2
+   keeps its stream number and loses the display bit, so forced subtitles still show), or -2 to
+   keep it. */
 void dvd_nav_set_streams(dvd_nav *n, int audio, int subp);
 
 /* Seconds passed while playing: counts the navigation timer (SPRM9) down and GPRMs in counter

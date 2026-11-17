@@ -184,6 +184,8 @@ Not done: parental management. The parental level (SPRM13) is 15, no limit, so a
 
 Fixed (2026-11-17): on the Vita, the subtitle layer was 720x480 at most, so PAL menu pictures (720x576) were dropped and no highlight showed. A pause no longer carries over into a menu or back into the film.
 
+Fixed (2026-11-17), Mad Max: the image lists a DTS track, but the rip removed the DTS sound. Choosing DTS in the disc's audio menu plays a DTS logo clip that has a picture and no sound, and the player waited for sound forever. Now, when the reader is full or at the end of the cell and no sound has arrived, the clock runs on the wall clock (log line "no sound in audio stream N here"). The silent audio setup menu froze the same way. Audio and subtitle changes in the options panel now set SPRM1/SPRM2, so the disc's commands see them and they are kept after a menu or the next program chain. Before this, a new part went back to the track the disc had stored.
+
 ### Phase 6 (original plan text)
 
 DVD menus run on a small virtual machine: program chain pre- and post-commands, cell commands, and button commands, with highlights from the NAV packs. This needs its own research plan, like [../research/umd-menus.md](../research/umd-menus.md). Until then, the title list plays every title, as it does for UMDs.

@@ -942,7 +942,7 @@ static void audio_fill(void *user, int16_t *out, int frames)
         }
         p->pcm_read = (p->pcm_read + (uint32_t)n) % PCM_FRAMES;
         p->pcm_count -= (uint32_t)n;
-        if (n < frames && !p->eof)
+        if (n < frames && !p->eof && !p->audio_ended)
             p->stats.underruns++;
     }
     p->silence += (uint64_t)(frames - n);
@@ -969,6 +969,17 @@ static int clock_now(dvdplay *p, uint64_t *now)
             p->wall_base_pts = p->last_clock;
             plat_mutex_unlock(p->lock);
             *now = p->last_clock;
+            return 1;
+        }
+        if (p->audio_go && !p->pcm_timeline && (p->eof || p->es_bytes > ES_MAX_BYTES)) {
+            /* The reader is full or done and no sound came: the stream is named in the program
+               chain but not on the disc (a rip that dropped a DTS track). Go on without it. */
+            p->audio_ended = 1;
+            p->wall_base_us = plat_time_us();
+            p->wall_base_pts = p->shown_pts;
+            plat_mutex_unlock(p->lock);
+            plat_log("dvd: no sound in audio stream %d here, playing on without it\n", p->audio_index);
+            *now = p->shown_pts;
             return 1;
         }
         if (p->audio_go && p->pcm_timeline) {
@@ -1112,6 +1123,8 @@ static void cycle_audio(dvdplay *p, int dir)
         if (playable_audio(p, i)) {
             if (i != p->audio_index) {
                 p->audio_index = i;
+                if (p->nav)
+                    dvd_nav_set_streams(p->nav, i, -2);   /* the disc's commands and later parts see it */
                 seek_to(p, (int64_t)p->shown_pts);   /* the reader starts the new track from here */
             }
             audio_label(p, i, name, sizeof name);
@@ -1142,6 +1155,8 @@ static void cycle_subtitles(dvdplay *p, int dir)
         int c = (cur + dir * k + n * 2) % n, i = c - 1;
         if (i < 0 || (i < p->vts->nsubp && p->t->subp_id[i] >= 0)) {
             p->sub_index = i;
+            if (p->nav)
+                dvd_nav_set_streams(p->nav, -1, i);
             seek_to(p, (int64_t)p->shown_pts);       /* the reader collects the new stream from here */
             sub_label(p, i, name, sizeof name);
             toast(p, ICON_SUBTITLES, "Subtitles: %s", name);
