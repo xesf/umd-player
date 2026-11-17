@@ -61,8 +61,8 @@ typedef struct nav_play {              /* what the player must play now */
     int angle;
 } nav_play;
 
-/* Prohibited user operations, bits of the PGC's, the title's and each VOBU's UOP field. The
-   VOBU's (PCI vobu_uop_ctl) are not read. */
+/* Prohibited user operations, bits of the PGC's, the title's and each VOBU's UOP field (the
+   player reads the VOBU's, PCI vobu_uop_ctl, from the navigation packs). */
 enum {
     DVD_UOP_TIME_PLAY = 1u << 0, DVD_UOP_CHAPTER_PLAY = 1u << 1, DVD_UOP_TITLE_PLAY = 1u << 2,
     DVD_UOP_STOP = 1u << 3, DVD_UOP_GO_UP = 1u << 4, DVD_UOP_TIME_SEARCH = 1u << 5,

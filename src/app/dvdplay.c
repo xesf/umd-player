@@ -240,6 +240,10 @@ struct dvdplay {
     int skip;                   /* × in a menu clip without buttons: end the cell now */
     struct hli_unit { struct hli_unit *next; uint64_t at, end; dvd_hli h; } *hli_head, *hli_tail;
     dvd_hli hli;                /* the buttons now */
+    /* the VOBUs' prohibited operations (PCI vobu_uop_ctl), in the order they are due */
+    struct { uint64_t at; uint32_t uops; } uq[32];
+    int uq_n;
+    uint32_t vobu_uops, uq_last;   /* now; the last one queued */
     int hli_on, button;         /* button: highlighted, 1-based */
     uint64_t hli_end;
     int menu_sub;               /* the menu domains' subpicture stream ID */
@@ -292,7 +296,16 @@ static int sector_read(dvdplay *p, uint32_t lba, uint32_t n, uint8_t *dst)
 }
 
 /* The VOBU start time from a navigation pack (the PCI packet), or NO_PTS. */
+static uint64_t nav_start_uops(const uint8_t *s, uint32_t *uops);
+
 static uint64_t nav_start(const uint8_t *s)
+{
+    return nav_start_uops(s, NULL);
+}
+
+/* The VOBU start time of a navigation pack, NO_PTS for other sectors; *uops gets the VOBU's
+   prohibited operations. */
+static uint64_t nav_start_uops(const uint8_t *s, uint32_t *uops)
 {
     uint32_t q;
     if (memcmp(s, "\0\0\1\xBA", 4) != 0)
@@ -303,6 +316,8 @@ static uint64_t nav_start(const uint8_t *s)
     if (q + 0x20 > UMD_SECTOR_SIZE || memcmp(s + q, "\0\0\1\xBF", 4) != 0 || s[q + 6] != 0)
         return NO_PTS;
     const uint8_t *pci = s + q + 7;
+    if (uops)
+        *uops = (uint32_t)pci[8] << 24 | (uint32_t)pci[9] << 16 | (uint32_t)pci[10] << 8 | pci[11];
     return (uint64_t)pci[12] << 24 | (uint64_t)pci[13] << 16 | (uint64_t)pci[14] << 8 | pci[15];
 }
 
@@ -543,6 +558,8 @@ static void locate(dvdplay *p, uint64_t t, int *cell, uint32_t *sector)
 
 static void clear_queues(dvdplay *p)
 {
+    p->uq_n = 0;
+    p->uq_last = UINT32_MAX;
     while (p->es_head) {
         es_pkt *n = p->es_head->next;
         free(p->es_head);
@@ -637,6 +654,18 @@ static void reader_main(void *user)
                 uint64_t s_ptm = nav_start(s);
                 if (s_ptm != NO_PTS)
                     offset = (int64_t)p->cell_start[cell] - (int64_t)s_ptm;
+            }
+            uint32_t vu;
+            uint64_t vs = p->nav ? nav_start_uops(s, &vu) : NO_PTS;
+            if (vs != NO_PTS && vu != p->uq_last) {
+                /* the VOBU's prohibited operations, due when its first picture shows */
+                plat_mutex_lock(p->lock);
+                if (gen == p->gen && p->uq_n < (int)(sizeof p->uq / sizeof p->uq[0])) {
+                    p->uq[p->uq_n].at = (uint64_t)((int64_t)vs + offset < 0 ? 0 : (int64_t)vs + offset);
+                    p->uq[p->uq_n++].uops = vu;
+                    p->uq_last = vu;
+                }
+                plat_mutex_unlock(p->lock);
             }
             if (p->nav && nav_start(s) != NO_PTS) {
                 /* buttons: new highlight information, on the playlist's timeline */
@@ -1030,10 +1059,11 @@ static void seek_chapter(dvdplay *p, int step)
    would; Skip clips lifts them, as it lifts a UMD's locked keys. Says so when it does not. */
 static int allowed(dvdplay *p, uint32_t uop)
 {
-    if (!p->nav || !(p->np.uops & uop) || settings_get()->skip_clips)
+    uint32_t no = p->np.uops | p->vobu_uops;
+    if (!p->nav || !(no & uop) || settings_get()->skip_clips)
         return 1;
     toast(p, ICON_NONE, "Not allowed by the disc");
-    plat_log("dvd: the disc does not allow this now (operations %08x prohibited)\n", (unsigned)p->np.uops);
+    plat_log("dvd: the disc does not allow this now (operations %08x prohibited)\n", (unsigned)no);
     return 0;
 }
 
@@ -1707,6 +1737,7 @@ static int nav_next(dvdplay *p)
     p->holding = 0;
     p->skip = 0;
     p->menu_open = 0;
+    p->vobu_uops = 0;
     if (p->paused) {
         p->paused = 0;              /* a menu, or the film again, plays: a pause does not carry over */
         if (p->audio_open)
@@ -1910,7 +1941,7 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
             p->leave = 1;            /* a clip: skip all of it */
         if (pressed & PLAT_BTN_CIRCLE) {
             /* ○ never traps: where the disc does not allow a resume, it leaves the disc */
-            if ((!(p->np.uops & DVD_UOP_RESUME) || settings_get()->skip_clips) && dvd_nav_resume(p->nav)) {
+            if ((!((p->np.uops | p->vobu_uops) & DVD_UOP_RESUME) || settings_get()->skip_clips) && dvd_nav_resume(p->nav)) {
                 if (!nav_next(p))
                     p->leave = 1;
             } else {
@@ -1924,7 +1955,7 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
         }
     } else if (p->menu_open) {
         menu_input(p, pressed);
-    } else if (p->nav && (pressed & PLAT_BTN_CIRCLE) && (p->np.uops & (DVD_UOP_ROOT_MENU | DVD_UOP_TITLE_MENU)) &&
+    } else if (p->nav && (pressed & PLAT_BTN_CIRCLE) && ((p->np.uops | p->vobu_uops) & (DVD_UOP_ROOT_MENU | DVD_UOP_TITLE_MENU)) &&
                !settings_get()->skip_clips) {
         p->leave = 1;                /* the disc does not allow its menu here: ○ leaves the disc */
     } else if (p->nav && (pressed & PLAT_BTN_CIRCLE)) {
@@ -2056,8 +2087,22 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
         plat_keep_awake();
         p->last_awake = t;
     }
-    if (p->nav)
-        update_buttons(p, running ? now : p->shown_pts);
+    if (p->nav) {
+        uint64_t at = running ? now : p->shown_pts;
+        plat_mutex_lock(p->lock);
+        int k = 0;
+        while (k < p->uq_n && p->uq[k].at <= at)
+            k++;
+        if (k) {
+            if (p->vobu_uops != p->uq[k - 1].uops)
+                plat_log("dvd: the disc prohibits operations %08x in this part\n", (unsigned)p->uq[k - 1].uops);
+            p->vobu_uops = p->uq[k - 1].uops;
+            memmove(p->uq, p->uq + k, sizeof p->uq[0] * (size_t)(p->uq_n - k));
+            p->uq_n -= k;
+        }
+        plat_mutex_unlock(p->lock);
+        update_buttons(p, at);
+    }
     update_subtitle(p, running ? now : p->shown_pts);
     if (update_osd(p) || new_frame || p->dirty)
         present(p);
