@@ -18,6 +18,7 @@ typedef struct osd_row {
 
 typedef struct osd_view {
     int menu_open, menu_row, row_count;
+    int compact;              /* shorter rows with small icons: the library's settings */
     char header[64];          /* panel title: the disc name */
     char subheader[64];       /* the title being played, when the disc has several */
     osd_row rows[OSD_ROWS];

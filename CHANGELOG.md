@@ -3,9 +3,9 @@
 ## v1.0.0 (2026-11-19)
 
 - DVD-Video: the player now plays decrypted DVD images (`.iso`, with ISO 9660 or UDF) on the Vita and on computers. MPEG-2 video is decoded by the app on up to three of the Vita's cores at the playback clock, with AC-3, DTS, LPCM and MPEG audio, subtitles (forced ones too), chapters and angles. With Start with: Disc, a DVD plays through its own menus, with its buttons, stills and the operations the disc allows. Skip clips works on DVDs as on UMDs. A picture from the film is the DVD's cover in the library. The app does not decrypt DVDs.
-- New setting, Folders: Grouped shows each subfolder of the movie folders as one entry, with its name, the number of discs in it and its first disc's icon. ✕ opens a folder and ○ goes back. Folders inside folders work the same way. All movies, the default, keeps every disc in one list, as before. Requested in issue #2.
+- New setting, Folders: Grouped shows each subfolder of the movie folders as one entry: a folder icon with its first disc's icon inside, the folder's name, and the number of discs in it. ✕ opens a folder and ○ goes back. Folders inside folders work the same way. All movies, the default, keeps every disc in one list, as before. Requested in issue #2.
 - New setting, Reload movies: lists the movie folders again, so discs you add or remove show up without closing the app.
-- The settings panel moves up a little when it has more rows than fit at its usual place.
+- The library's settings panel is smaller: 12-pixel text, small icons and shorter rows, so its nine rows fit with room to spare.
 - `tools/release.sh` builds the Vita, macOS, Windows and Linux packages on a Mac and publishes a release without GitHub Actions.
 
 ## v0.9.15 (2026-11-12)

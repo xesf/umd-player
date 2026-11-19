@@ -529,6 +529,31 @@ static void info_clear(void)
 
 static void read_disc_info(lib_disc *disc);
 
+/* A folder's icon, 2 * ICON_W x 2 * ICON_H: a folder with a tab, its first disc's icon inside
+   (or the app's backdrop), so a folder does not pass for a disc. */
+#define FOLDER_TAB_W   104
+#define FOLDER_TAB_H   16
+#define FOLDER_MARGIN  10
+static uint8_t *make_folder_icon(const uint8_t *cover, int cw, int ch)
+{
+    const uint32_t back = RGBA(196, 140, 44, 255), front = RGBA(240, 184, 72, 255);
+    int w = 2 * ICON_W, h = 2 * ICON_H, top = FOLDER_TAB_H - 4;
+    int ih = h - top - 2 * FOLDER_MARGIN, iw = cover ? ih * cw / ch : w - 2 * FOLDER_MARGIN;
+    canvas c = {NULL, w, h, w * 4};
+
+    if (!(c.rgba = calloc((size_t)w * h, 4)))
+        return NULL;
+    if (iw > w - 2 * FOLDER_MARGIN)
+        iw = w - 2 * FOLDER_MARGIN;
+    canvas_round_rect(&c, 0, 0, FOLDER_TAB_W, 2 * FOLDER_TAB_H, 8, back);   /* the tab, behind */
+    canvas_round_rect(&c, 0, top, w, h - top, 12, front);
+    if (cover)
+        canvas_blit(&c, cover, cw, ch, cw * 4, (w - iw) / 2, top + FOLDER_MARGIN, iw, ih);
+    else if (backdrop_rgba())
+        canvas_blit(&c, backdrop_rgba(), BACKDROP_W, BACKDROP_H, BACKDROP_W * 4, (w - iw) / 2, top + FOLDER_MARGIN, iw, ih);
+    return c.rgba;
+}
+
 /* A folder (Folders: Grouped): its name, how many discs it holds, and its first disc's icon. */
 static void read_folder_info(lib_disc *folder)
 {
@@ -543,10 +568,9 @@ static void read_folder_info(lib_disc *folder)
         lib_disc *first = &ctx.discs[0];
         qsort(ctx.discs, (size_t)ctx.count, sizeof(ctx.discs[0]), compare_discs);
         read_disc_info(first);
-        if (first->icon0 && (folder->icon0 = malloc((size_t)first->icon_w * first->icon_h * 4)) != NULL) {
-            memcpy(folder->icon0, first->icon0, (size_t)first->icon_w * first->icon_h * 4);
-            folder->icon_w = first->icon_w;
-            folder->icon_h = first->icon_h;
+        if ((folder->icon0 = make_folder_icon(first->icon0, first->icon_w, first->icon_h)) != NULL) {
+            folder->icon_w = 2 * ICON_W;
+            folder->icon_h = 2 * ICON_H;
         }
         info_put(first);             /* read already, for when the folder is opened */
     }
@@ -1393,6 +1417,7 @@ static void draw_settings(library *l)
     memset(&v, 0, sizeof(v));
     v.menu_open = 1;
     v.row_count = SET_ROWS;
+    v.compact = 1;
     v.menu_row = l->settings_row;
     plat_language(sys);
     snprintf(v.header, sizeof(v.header), "SETTINGS");

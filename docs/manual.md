@@ -75,7 +75,7 @@ A disc you have watched keeps its own audio, subtitle and screen choices.
 
 ### Folders
 
-With Folders set to Grouped, each subfolder that has discs in it shows in the library as one entry, with the folder's name, the number of discs in it, and the icon of its first disc. For example, put the episodes of each volume of a series in their own folder (`ux0:umd/Family Guy Volume One/`). Press ✕ to open a folder, and ○ to go back. The open folder's name shows under the app name. A folder can have its own subfolders, and these show as folders too. Folders with no discs in them are not listed.
+With Folders set to Grouped, each subfolder that has discs in it shows in the library as one entry: a yellow folder icon with the icon of its first disc inside, the folder's name, and the number of discs in it. For example, put the episodes of each volume of a series in their own folder (`ux0:umd/Family Guy Volume One/`). Press ✕ to open a folder, and ○ to go back. The open folder's name shows under the app name. A folder can have its own subfolders, and these show as folders too. Folders with no discs in them are not listed.
 
 ### Info sheets
 

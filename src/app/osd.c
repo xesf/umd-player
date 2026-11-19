@@ -9,7 +9,9 @@
 #define LINE       (8 * SCALE)
 #define ICON       (ICON_SIZE * SCALE)
 #define PANEL_W    420
+#define PANEL_W_COMPACT 340
 #define ROW_H      44
+#define ROW_H_COMPACT 26
 #define PAD        16
 #define BG         RGBA(10, 14, 28, 190)
 #define BG_SEL     RGBA(70, 110, 190, 230)
@@ -117,34 +119,42 @@ int osd_visible(const osd_view *v)
     return v->menu_open || v->toast[0] || v->show_bar || v->show_status;
 }
 
+/* A menu row's height, and its icons' scale. */
+static int row_h(const osd_view *v) { return v->compact ? ROW_H_COMPACT : ROW_H; }
+
 void osd_draw_menu(const osd_view *v, canvas *c)
 {
-    int sub = v->subheader[0] != 0;
-    int h = PAD + LINE + (sub ? 14 : 0) + PAD + v->row_count * ROW_H + PAD + 2 * 20 + PAD;
-    int x = c->w - PANEL_W - 24, y = menu_top(h, c->h), hx;
+    int sub = v->subheader[0] != 0, rh = row_h(v), is = v->compact ? 1 : SCALE, icon = ICON_SIZE * is;
+    int tp = v->compact ? 12 : LINE;  /* the rows' text height */
+    int pw = v->compact ? PANEL_W_COMPACT : PANEL_W;
+    int h = PAD + LINE + (sub ? 14 : 0) + PAD + v->row_count * rh + PAD + 2 * 20 + PAD;
+    int x = c->w - pw - 24, y = menu_top(h, c->h), hx;
     char head[64];
 
     /* The disc name, cut to the panel width. */
     snprintf(head, sizeof(head), "%s", v->header[0] ? v->header : "OPTIONS");
-    if ((int)strlen(head) > (PANEL_W - 2 * PAD) / LINE)
-        head[(PANEL_W - 2 * PAD) / LINE] = 0;
-    canvas_rect(c, x, y, PANEL_W, h, BG);
+    if ((int)strlen(head) > (pw - 2 * PAD) / LINE)
+        head[(pw - 2 * PAD) / LINE] = 0;
+    canvas_rect(c, x, y, pw, h, BG);
     canvas_text(c, x + PAD, y + PAD, SCALE, TEXT, head);
-    if (sub)
-        canvas_text(c, x + PAD, y + PAD + LINE + 4, 1, TEXT_DIM, v->subheader);
+    if (sub) {
+        char line[64];
+        canvas_text_fit(line, sizeof(line), v->subheader, 1, pw - 2 * PAD);
+        canvas_text(c, x + PAD, y + PAD + LINE + 4, 1, TEXT_DIM, line);
+    }
     y += PAD + LINE + (sub ? 14 : 0) + PAD;
-    for (int i = 0; i < v->row_count; i++, y += ROW_H) {
+    for (int i = 0; i < v->row_count; i++, y += rh) {
         const osd_row *r = &v->rows[i];
-        int ty = y + (ROW_H - 4 - LINE) / 2, vw = canvas_text_width(r->value, SCALE);
-        int vx = x + PANEL_W - PAD - LINE - 6 - vw;
+        int ty = y + (rh - 4 - tp) / 2, vw = canvas_text_width_px(r->value, tp);
+        int vx = x + pw - PAD - tp - 6 - vw;
         if (i == v->menu_row)
-            canvas_rect(c, x + 4, y, PANEL_W - 8, ROW_H - 4, BG_SEL);
-        canvas_icon(c, r->icon, x + PAD - 4, y + (ROW_H - 4 - ICON) / 2, SCALE, i == v->menu_row ? TEXT : TEXT_DIM);
-        canvas_text(c, x + PAD + ICON + 8, ty, SCALE, TEXT, r->label);
-        canvas_text(c, vx, ty, SCALE, VALUE, r->value);
+            canvas_rect(c, x + 4, y, pw - 8, rh - 4, BG_SEL);
+        canvas_icon(c, r->icon, x + PAD - 4, y + (rh - 4 - icon) / 2, is, i == v->menu_row ? TEXT : TEXT_DIM);
+        canvas_text_px(c, x + PAD + icon + 8, ty, tp, TEXT, r->label);
+        canvas_text_px(c, vx, ty, tp, VALUE, r->value);
         if (i == v->menu_row) {
-            canvas_text(c, vx - LINE - 4, ty, SCALE, VALUE, "<");
-            canvas_text(c, x + PANEL_W - PAD - LINE, ty, SCALE, VALUE, ">");
+            canvas_text_px(c, vx - tp - 4, ty, tp, VALUE, "<");
+            canvas_text_px(c, x + pw - PAD - tp, ty, tp, VALUE, ">");
         }
     }
     hx = x + PAD;
@@ -216,7 +226,7 @@ static int band_rows(const osd_view *v, int b, int ch, int *y0, int *y1)
         *y1 = 24 + (ICON + 16 > LINE + 24 ? ICON + 16 : LINE + 24) + 2;
         return v->toast[0] || v->show_status;
     case BAND_MENU: {
-        int h = PAD + LINE + (v->subheader[0] ? 14 : 0) + PAD + v->row_count * ROW_H + PAD + 2 * 20 + PAD;
+        int h = PAD + LINE + (v->subheader[0] ? 14 : 0) + PAD + v->row_count * row_h(v) + PAD + 2 * 20 + PAD;
         *y0 = menu_top(h, ch);
         *y1 = *y0 + h;
         return v->menu_open;
@@ -242,7 +252,7 @@ static int band_same(const osd_view *a, const osd_view *b, int band, int cw)
             return 0;
         if (!a->menu_open)
             return 1;
-        return a->menu_row == b->menu_row && a->row_count == b->row_count && strcmp(a->header, b->header) == 0 &&
+        return a->menu_row == b->menu_row && a->row_count == b->row_count && a->compact == b->compact && strcmp(a->header, b->header) == 0 &&
                strcmp(a->subheader, b->subheader) == 0 && strcmp(a->cross_hint, b->cross_hint) == 0 &&
                memcmp(a->rows, b->rows, sizeof(a->rows[0]) * (size_t)(a->row_count < OSD_ROWS ? a->row_count : OSD_ROWS)) == 0;
     default:

@@ -22,6 +22,9 @@ void canvas_rect(canvas *c, int x, int y, int w, int h, uint32_t rgba);
    rest as '?'. */
 int canvas_text(canvas *c, int x, int y, int scale, uint32_t rgba, const char *s);
 int canvas_text_width(const char *s, int scale);
+/* The same, px pixels high: any size, 12 for text between scales 1 and 2. */
+int canvas_text_px(canvas *c, int x, int y, int px, uint32_t rgba, const char *s);
+int canvas_text_width_px(const char *s, int px);
 /* Copies as much of s as fits in max_w pixels, cut between characters. */
 void canvas_text_fit(char *out, int size, const char *s, int scale, int max_w);
 

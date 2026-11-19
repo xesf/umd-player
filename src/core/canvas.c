@@ -32,14 +32,18 @@ void canvas_rect(canvas *c, int x, int y, int w, int h, uint32_t rgba)
     }
 }
 
-static void glyph(canvas *c, int x, int y, int scale, uint32_t rgba, unsigned char ch)
+/* The 8x8 glyph px pixels high: font pixel i covers i * px / 8 to (i + 1) * px / 8, so a
+   size between two multiples of 8 (12) makes some font pixels one wider than others. */
+static void glyph(canvas *c, int x, int y, int px, uint32_t rgba, unsigned char ch)
 {
     const unsigned char *g = font8x8_basic[ch < 128 ? ch : '?'];
 
     for (int row = 0; row < 8; row++)
         for (int col = 0; col < 8; col++)
-            if (g[row] & (1 << col))
-                canvas_rect(c, x + col * scale, y + row * scale, scale, scale, rgba);
+            if (g[row] & (1 << col)) {
+                int x0 = col * px / 8, y0 = row * px / 8;
+                canvas_rect(c, x + x0, y + y0, (col + 1) * px / 8 - x0, (row + 1) * px / 8 - y0, rgba);
+            }
 }
 
 /* ---- characters outside ASCII ---- */
@@ -173,43 +177,53 @@ static void draw_alpha(canvas *c, int x, int y, uint32_t rgba, const cached_glyp
 }
 
 /* Draws (when c is set) or measures one character; returns its advance. */
-static int draw_char(canvas *c, int x, int y, int scale, uint32_t rgba, uint32_t cp)
+static int draw_char(canvas *c, int x, int y, int px, uint32_t rgba, uint32_t cp)
 {
     const cached_glyph *g;
 
     if (cp < 0x80) {
         if (c) {
-            glyph(c, x + 1, y + 1, scale, SHADOW, (unsigned char)cp);
-            glyph(c, x, y, scale, rgba, (unsigned char)cp);
+            glyph(c, x + 1, y + 1, px, SHADOW, (unsigned char)cp);
+            glyph(c, x, y, px, rgba, (unsigned char)cp);
         }
-        return 8 * scale;
+        return px;
     }
-    if ((g = lookup(cp, 8 * scale)) != NULL) {
+    if ((g = lookup(cp, px)) != NULL) {
         if (c) {
             draw_alpha(c, x + 1, y + 1, SHADOW, g);
             draw_alpha(c, x, y, rgba, g);
         }
         return g->advance;
     }
-    return draw_char(c, x, y, scale, rgba, ascii_for(cp));
+    return draw_char(c, x, y, px, rgba, ascii_for(cp));
 }
 
-int canvas_text(canvas *c, int x, int y, int scale, uint32_t rgba, const char *s)
+int canvas_text_px(canvas *c, int x, int y, int px, uint32_t rgba, const char *s)
 {
     int cx = x;
 
     for (const unsigned char *p = (const unsigned char *)s; *p;)
-        cx += draw_char(c, cx, y, scale, rgba, next_char(&p));
+        cx += draw_char(c, cx, y, px, rgba, next_char(&p));
     return cx - x;
 }
 
-int canvas_text_width(const char *s, int scale)
+int canvas_text_width_px(const char *s, int px)
 {
     int w = 0;
 
     for (const unsigned char *p = (const unsigned char *)s; *p;)
-        w += draw_char(NULL, 0, 0, scale, 0, next_char(&p));
+        w += draw_char(NULL, 0, 0, px, 0, next_char(&p));
     return w;
+}
+
+int canvas_text(canvas *c, int x, int y, int scale, uint32_t rgba, const char *s)
+{
+    return canvas_text_px(c, x, y, 8 * scale, rgba, s);
+}
+
+int canvas_text_width(const char *s, int scale)
+{
+    return canvas_text_width_px(s, 8 * scale);
 }
 
 void canvas_text_fit(char *out, int size, const char *s, int scale, int max_w)
@@ -219,7 +233,7 @@ void canvas_text_fit(char *out, int size, const char *s, int scale, int max_w)
 
     while (*p) {
         const unsigned char *q = p;
-        int cw = draw_char(NULL, 0, 0, scale, 0, next_char(&q));
+        int cw = draw_char(NULL, 0, 0, 8 * scale, 0, next_char(&q));
         if (w + cw > max_w || n + (int)(q - p) >= size)
             break;
         memcpy(out + n, p, (size_t)(q - p));
