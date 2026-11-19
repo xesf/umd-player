@@ -19,7 +19,7 @@ Copy disc images to either folder on the memory card:
 - `ux0:umd/`
 - `ux0:pspemu/ISO/VIDEO/` (the folder Adrenaline users already have)
 
-UMD Player reads `.iso`, `.cso` and `.zso` files, also in subfolders up to three levels deep, so you can sort movies by genre or country (`ux0:umd/Action/`). A file in two places shows once.
+UMD Player reads `.iso`, `.cso` and `.zso` files, also in subfolders up to three levels deep, so you can sort movies by genre or country (`ux0:umd/Action/`). A file in two places shows once. To see each folder as one entry instead, set Folders to Grouped (see [Folders](#folders)).
 
 You need a dump of a UMD Video disc. A PSP with custom firmware can dump a UMD over USB. Only UMD Video discs play; PSP game discs do not.
 
@@ -40,7 +40,8 @@ The selected disc is the large icon on the left. On a PSP-authored disc, the bac
 | Up, Down | Choose a disc; hold to scroll, faster the longer you hold |
 | Left stick | Scroll the list: the further you push it, the faster it goes |
 | L, R | Jump to the previous or next letter. The letter shows over the icon, and the letters with discs show down the right edge; touch one there to jump to it. |
-| ✕ | Play the disc (from where you left it, if you watched it before) |
+| ✕ | Play the disc (from where you left it, if you watched it before), or open the folder |
+| ○ | In a folder: go back to the folder it is in |
 | □ | Play from Beginning: forget where you stopped the disc, keeping its settings, and play it from the start. With disc menus, it starts as if inserted for the first time. |
 | Select | Show or hide the disc's name and resume point |
 | △ | Open the settings |
@@ -64,12 +65,17 @@ Press △ in the library. Use Up and Down to choose a row, Left and Right to cha
 | Screen | Fit, Zoom, Fill, Stretch | The picture size for discs you have not played yet. |
 | Audio | 16 languages | The audio language for new discs. A disc without it plays its first track. |
 | Subtitles | Off, System, 16 languages | The subtitle language for new discs. System uses the Vita's language. |
+| Folders | All movies, Grouped | All movies (the default) lists every disc in one list, from the subfolders too. Grouped shows each subfolder as one entry. See [Folders](#folders). |
 | Info sheets | Off, On | On writes an info sheet for each disc that has none. Off (the default) writes nothing. |
 | Logs | On, Off | On (the default) writes what the player does to `log.txt` in the data folder (`ux0:data/umdplayer` on the Vita). Send this file with a bug report. |
 | Skip clips | Off, On | On lets ✕ or START end any clip on a disc (a logo, a warning, an intro or a transition), even one the disc does not let you skip. On a DVD it ends a clip the same way, from the disc menus, and ends any title shorter than 15 minutes (a trailer, a logo, a warning). The menus and the movie work as usual. Use it to reach a menu faster when you test a disc. Off is the default. |
 | Reload movies | ✕ | Lists the movie folders again, so discs you added or removed show up without closing the app. |
 
 A disc you have watched keeps its own audio, subtitle and screen choices.
+
+### Folders
+
+With Folders set to Grouped, each subfolder that has discs in it shows in the library as one entry, with the folder's name, the number of discs in it, and the icon of its first disc. For example, put the episodes of each volume of a series in their own folder (`ux0:umd/Family Guy Volume One/`). Press ✕ to open a folder, and ○ to go back. The open folder's name shows under the app name. A folder can have its own subfolders, and these show as folders too. Folders with no discs in them are not listed.
 
 ### Info sheets
 

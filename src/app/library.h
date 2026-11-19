@@ -19,13 +19,19 @@ library *library_open(const char *dir);
    to it, then UMD in the home folder. */
 int library_has_discs(const char *dir);
 
-/* Call once per display refresh. Returns the index of the disc to play when the user picks
-   one, -1 to keep browsing, or -3 when the user chose "Reload movies": close the library and
-   open it again on library_dirs. (Quitting is the PS button.) */
+/* Call once per display refresh. Returns the index of the disc (or folder) the user picks,
+   -1 to keep browsing, -3 when the library must be listed again (library_reload: "Reload
+   movies", or the Folders setting changed), or -4 for ○ inside a folder (library_back).
+   (Quitting is the PS button.) */
 int library_update(library *l, uint32_t pressed);
 
-/* The folders the library lists, as given to library_open. */
-const char *library_dirs(const library *l);
+/* Folders: Grouped. 1 if the entry is a folder: library_enter opens it. Each of these closes l
+   and returns the library that replaces it, or NULL if it cannot open. */
+int library_is_folder(const library *l, int index);
+library *library_enter(library *l, int index);
+library *library_back(library *l);
+library *library_reload(library *l);
+
 const char *library_path(const library *l, int index);
 /* 1 for a UMD-PG disc (an interactive movie): it plays only through its own menus. */
 int library_interactive(const library *l, int index);

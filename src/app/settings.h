@@ -17,6 +17,7 @@ typedef struct app_settings {
     int scanlines;            /* 1: dark lines over the video, like a CRT */
     int logs;                 /* 1: write log.txt in the data folder */
     int skip_clips;           /* 1: ✕ ends any clip but the movie, even one the disc locks */
+    int group_folders;        /* 1: the library shows each subfolder as one entry to open; 0: every disc in one list */
 } app_settings;
 
 /* The settings, loaded on first use (defaults: Zoom, English audio, subtitles in the system

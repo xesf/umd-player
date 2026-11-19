@@ -197,11 +197,9 @@ int app_frame(void)
         return lib != NULL;   /* back to the library, or quit after a direct play */
     }
     pick = library_update(lib, pressed);
-    if (pick == -3) {   /* Reload movies: list the folders again */
-        char dirs[512];
-        snprintf(dirs, sizeof(dirs), "%s", library_dirs(lib));
-        library_close(lib);
-        lib = library_open(dirs);
+    if (pick == -3 || pick == -4 || library_is_folder(lib, pick)) {
+        /* Reload movies or a new Folders setting, back out of a folder, or into one */
+        lib = pick == -3 ? library_reload(lib) : pick == -4 ? library_back(lib) : library_enter(lib, pick);
         return lib != NULL;
     }
     if (pick == -2)

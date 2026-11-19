@@ -79,6 +79,8 @@ app_settings *settings_get(void)
             s.logs = strcmp(value, "on") == 0;
         else if (strcmp(key, "skipclips") == 0)
             s.skip_clips = strcmp(value, "on") == 0;
+        else if (strcmp(key, "folders") == 0)
+            s.group_folders = strcmp(value, "grouped") == 0;
         else if (strcmp(key, "subtitles") == 0 && strlen(value) <= 3)
             snprintf(s.subs, sizeof(s.subs), "%s", value);
     }
@@ -88,10 +90,11 @@ app_settings *settings_get(void)
 void settings_save(void)
 {
     const app_settings *s = settings_get();
-    char buf[224];
-    int n = snprintf(buf, sizeof(buf), "screen %d\naudio %s\nsubtitles %s\nstart %s\nsheets %s\nscanlines %s\nlogs %s\nskipclips %s\n",
-                     s->screen, s->audio, s->subs, s->start_disc ? "disc" : "movie", s->info_sheets ? "on" : "off",
-                     s->scanlines ? "on" : "off", s->logs ? "on" : "off", s->skip_clips ? "on" : "off");
+    char buf[256];
+    int n = snprintf(buf, sizeof(buf), "screen %d\naudio %s\nsubtitles %s\nstart %s\nsheets %s\nscanlines %s\nlogs %s\nskipclips %s\n"
+                     "folders %s\n", s->screen, s->audio, s->subs, s->start_disc ? "disc" : "movie",
+                     s->info_sheets ? "on" : "off", s->scanlines ? "on" : "off", s->logs ? "on" : "off",
+                     s->skip_clips ? "on" : "off", s->group_folders ? "grouped" : "all");
 
     if (plat_data_save(FILE_NAME, buf, n) < 0)
         plat_log("cannot save the settings\n");

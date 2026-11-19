@@ -78,6 +78,8 @@ typedef struct lib_disc {
     int incomplete;                  /* the image ends before the disc's files do */
     int no_movie;                    /* no UMD_VIDEO/PLAYLIST.UMD: nothing to play */
     int dvd;                         /* a DVD-Video image (VIDEO_TS), played by dvdplay.c */
+    int folder;                      /* a subfolder (Folders: Grouped): path is the folder, icon0 its first disc's */
+    int folder_count;                /* the discs in it and in its subfolders */
     uint64_t resume_pos, resume_start, resume_end;   /* 90 kHz; start and end are 0 for 0.1.0 entries */
     uint32_t icon_id;                /* icon0's id for the GPU (plat_sprite), 0 until drawn */
 } lib_disc;
@@ -118,6 +120,9 @@ typedef struct media {
     uint8_t *snd;
     uint32_t snd_size;
 } media;
+
+enum { LIB_RELOAD = 1, LIB_REGROUP = 2 };
+#define LIB_TRAIL 4                  /* folders open inside each other: LIB_DEPTH, plus one */
 
 struct library {
     char dirs[512];                  /* the folders to list, separated by ';' */
@@ -202,7 +207,13 @@ struct library {
     canvas ui;
     plat_present_info info;
     int ui_dirty;
-    int reload;                      /* set from the settings: library_update asks the app to open the library again */
+    int reload;                      /* set from the settings (LIB_RELOAD or LIB_REGROUP): library_update asks the app to open the library again */
+    int regroup;                     /* the Folders setting changed while the panel is open */
+    /* Folders: Grouped. The folders opened to reach this one, each with the folder that was
+       selected in it, and the folder to select once the list is read. */
+    int trail_n;
+    char trail[LIB_TRAIL][512], trail_sel[LIB_TRAIL][512];
+    char want[512];
     int show_info;                   /* SELECT toggles the title and resume panel */
     char notice[64];                 /* a message above the hints, until notice_until */
     uint64_t notice_until;
@@ -273,6 +284,7 @@ typedef struct list_ctx {
     int count, cap;
     const char *dir;
     int depth;                       /* subfolders below the listed folder */
+    int group;                       /* Folders: Grouped: a subfolder with discs is one entry */
 } list_ctx;
 
 /* Movies sorted in folders (by genre, by country, then by decade) are found down to three
@@ -294,6 +306,23 @@ static const char *file_name(const char *path)
     return slash ? slash + 1 : path;
 }
 
+static lib_disc *add_entry(list_ctx *c, const char *name)
+{
+    if (c->count == c->cap) {
+        int cap = c->cap ? c->cap * 2 : 64;
+        lib_disc *more = realloc(c->discs, (size_t)cap * sizeof(*more));
+        if (!more) {
+            plat_log("library: no memory for %s/%s\n", c->dir, name);
+            return NULL;
+        }
+        c->discs = more;
+        c->cap = cap;
+    }
+    memset(&c->discs[c->count], 0, sizeof(c->discs[0]));
+    snprintf(c->discs[c->count].path, sizeof(c->discs[0].path), "%s/%s", c->dir, name);
+    return &c->discs[c->count++];
+}
+
 static void on_entry(void *user, const char *name, int is_dir)
 {
     list_ctx *c = (list_ctx *)user;
@@ -302,8 +331,15 @@ static void on_entry(void *user, const char *name, int is_dir)
     if (is_dir) {
         char sub[512];
         const char *dir = c->dir;
+        lib_disc *f;
         if (c->depth >= LIB_DEPTH || is_bundle(name) || snprintf(sub, sizeof(sub), "%s/%s", dir, name) >= (int)sizeof(sub))
             return;
+        if (c->group) {
+            /* one entry for the folder, opened with ✕; a folder without discs is left out */
+            if (library_has_discs(sub) && (f = add_entry(c, name)) != NULL)
+                f->folder = 1;
+            return;
+        }
         c->dir = sub;
         c->depth++;
         plat_list_dir(sub, on_entry, c);
@@ -317,20 +353,9 @@ static void on_entry(void *user, const char *name, int is_dir)
     }
     /* The same file in two folders shows once; resume data is keyed by the file name. */
     for (int i = 0; i < c->count; i++)
-        if (strcmp(file_name(c->discs[i].path), name) == 0)
+        if (!c->discs[i].folder && strcmp(file_name(c->discs[i].path), name) == 0)
             return;
-    if (c->count == c->cap) {
-        int cap = c->cap ? c->cap * 2 : 64;
-        lib_disc *more = realloc(c->discs, (size_t)cap * sizeof(*more));
-        if (!more) {
-            plat_log("library: no memory for %s/%s\n", c->dir, name);
-            return;
-        }
-        c->discs = more;
-        c->cap = cap;
-    }
-    memset(&c->discs[c->count], 0, sizeof(c->discs[0]));
-    snprintf(c->discs[c->count++].path, sizeof(c->discs[0].path), "%s/%s", c->dir, name);
+    add_entry(c, name);
 }
 
 /* The name a disc sorts by: its file name without leading spaces and punctuation ("...As
@@ -440,11 +465,106 @@ static int file_end(void *user, const char *path, const iso_entry *e)
     return 0;
 }
 
+/* What the scan read of each disc (title, icon, flags), kept when a library closes so that
+   opening a folder, or going back, does not read every disc again. Only one library is open
+   at a time and its scan thread is the only one that reads or adds entries while it runs;
+   library_close adds its discs after that thread has ended. Reload movies empties it. */
+static lib_disc *info_cache;
+static int info_count, info_cap;
+
+static int info_find(const char *path)
+{
+    for (int i = 0; i < info_count; i++)
+        if (strcmp(info_cache[i].path, path) == 0)
+            return i;
+    return -1;
+}
+
+/* Hands the disc's info, and its icon, to the cache. */
+static void info_put(lib_disc *d)
+{
+    int i = info_find(d->path);
+
+    if (i >= 0) {
+        free(info_cache[i].icon0);
+    } else {
+        if (info_count == info_cap) {
+            int cap = info_cap ? info_cap * 2 : 64;
+            lib_disc *more = realloc(info_cache, (size_t)cap * sizeof(*more));
+            if (!more) {
+                free(d->icon0);
+                d->icon0 = NULL;
+                return;
+            }
+            info_cache = more;
+            info_cap = cap;
+        }
+        i = info_count++;
+    }
+    info_cache[i] = *d;
+    info_cache[i].icon_id = 0;   /* a new id for the GPU in the next library */
+    d->icon0 = NULL;
+}
+
+/* Takes the disc's info, and its icon, from the cache: 1 if it was there. */
+static int info_take(lib_disc *d)
+{
+    int i = info_find(d->path);
+
+    if (i < 0)
+        return 0;
+    *d = info_cache[i];
+    info_cache[i] = info_cache[--info_count];
+    return 1;
+}
+
+static void info_clear(void)
+{
+    for (int i = 0; i < info_count; i++)
+        free(info_cache[i].icon0);
+    free(info_cache);
+    info_cache = NULL;
+    info_count = info_cap = 0;
+}
+
+static void read_disc_info(lib_disc *disc);
+
+/* A folder (Folders: Grouped): its name, how many discs it holds, and its first disc's icon. */
+static void read_folder_info(lib_disc *folder)
+{
+    list_ctx ctx;
+
+    snprintf(folder->title, sizeof(folder->title), "%.95s", file_name(folder->path));
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.dir = folder->path;
+    plat_list_dir(folder->path, on_entry, &ctx);
+    folder->folder_count = ctx.count;
+    if (ctx.count) {
+        lib_disc *first = &ctx.discs[0];
+        qsort(ctx.discs, (size_t)ctx.count, sizeof(ctx.discs[0]), compare_discs);
+        read_disc_info(first);
+        if (first->icon0 && (folder->icon0 = malloc((size_t)first->icon_w * first->icon_h * 4)) != NULL) {
+            memcpy(folder->icon0, first->icon0, (size_t)first->icon_w * first->icon_h * 4);
+            folder->icon_w = first->icon_w;
+            folder->icon_h = first->icon_h;
+        }
+        info_put(first);             /* read already, for when the folder is opened */
+    }
+    free(ctx.discs);
+}
+
 static void read_disc_info(lib_disc *disc)
 {
     disc_file d;
     uint8_t *buf;
     uint32_t size;
+
+    if (info_take(disc))
+        return;
+    if (disc->folder) {
+        read_folder_info(disc);
+        return;
+    }
     snprintf(disc->title, sizeof(disc->title), "%.95s", file_name(disc->path));
     if (strlen(disc->title) > 4 && disc->title[strlen(disc->title) - 4] == '.')
         disc->title[strlen(disc->title) - 4] = 0;   /* the file name, without .iso */
@@ -811,7 +931,7 @@ static void read_media(const lib_disc *disc, media *m)
     uint8_t *buf;
     uint32_t size;
 
-    if (disc_open(&d, disc->path) < 0)
+    if (disc->folder || disc_open(&d, disc->path) < 0)
         return;
     if ((buf = disc_read(&d, "UMD_VIDEO/PIC1.PNG", &size, 2 * 1024 * 1024)) != NULL) {
         m->bg = make_background(buf, size);
@@ -970,6 +1090,21 @@ static void draw_info(library *l)
        the backdrop: its title stands beside the icon, as the Select panel shows it. */
     int bare = !d->icon0 && !l->icon && !l->pic0 && !l->settings_open;
 
+    if (d->folder) {
+        /* always named, so it does not pass for its first disc */
+        int ty;
+        if (l->settings_open)
+            return;
+        lines = wrap_title(d->title, title, title2, sizeof(title), PANEL_W - 32);
+        ty = y + ICON_H - 8 - (lines - 1) * 11 - 14;
+        canvas_round_darken(c, PANEL_X, BIG_Y, PANEL_W, 2 * ICON_H, BIG_R, 90);
+        canvas_text(c, x, ty, 2, RGBA(255, 255, 255, 255), title);
+        if (lines > 1)
+            canvas_text(c, x, ty + 22, 2, RGBA(255, 255, 255, 255), title2);
+        snprintf(line, sizeof(line), "Folder: %d movie%s", d->folder_count, d->folder_count == 1 ? "" : "s");
+        canvas_text(c, x, ty + lines * 22 + 6, 2, TEXT_DIM, line);
+        return;
+    }
     if (!l->show_info && !bare)
         return;
     if (!l->show_info) {
@@ -1181,7 +1316,7 @@ static void fill_icon_corners(library *l)
 
 /* ---- the settings panel (△) ---- */
 
-enum { SET_START, SET_SCREEN, SET_AUDIO, SET_SUBS, SET_SHEETS, SET_LOGS, SET_SKIP, SET_RELOAD, SET_ROWS };
+enum { SET_START, SET_SCREEN, SET_AUDIO, SET_SUBS, SET_FOLDERS, SET_SHEETS, SET_LOGS, SET_SKIP, SET_RELOAD, SET_ROWS };
 
 static int lang_index(const char *code)
 {
@@ -1200,12 +1335,14 @@ static void settings_input(library *l, uint32_t pressed)
         l->settings_open = 0;
         l->ui_dirty = 1;
         l->marks_stale = 1;           /* "Start with" decides which resume point a disc shows */
+        if (l->regroup)
+            l->reload = LIB_REGROUP;  /* list the folders again, grouped or not */
         settings_save();
         return;
     }
     if ((pressed & PLAT_BTN_CROSS) && l->settings_row == SET_RELOAD) {
         l->settings_open = 0;
-        l->reload = 1;
+        l->reload = LIB_RELOAD;
         settings_save();
         return;
     }
@@ -1237,6 +1374,9 @@ static void settings_input(library *l, uint32_t pressed)
         plat_set_log_file(s->logs);
     } else if (dir && l->settings_row == SET_SKIP) {
         s->skip_clips = !s->skip_clips;
+    } else if (dir && l->settings_row == SET_FOLDERS) {
+        s->group_folders = !s->group_folders;
+        l->regroup = !l->regroup;
     }
     if (pressed)
         l->ui_dirty = 1;
@@ -1270,6 +1410,9 @@ static void draw_settings(library *l)
     snprintf(v.rows[SET_SUBS].label, sizeof(v.rows[0].label), "Subtitles");
     snprintf(v.rows[SET_SUBS].value, sizeof(v.rows[0].value), "%s",
              strcmp(s->subs, SUBS_OFF) == 0 ? "Off" : strcmp(s->subs, SUBS_SYSTEM) == 0 ? "System" : lang_name(s->subs));
+    v.rows[SET_FOLDERS].icon = ICON_CHAPTERS;
+    snprintf(v.rows[SET_FOLDERS].label, sizeof(v.rows[0].label), "Folders");
+    snprintf(v.rows[SET_FOLDERS].value, sizeof(v.rows[0].value), "%s", s->group_folders ? "Grouped" : "All movies");
     v.rows[SET_SHEETS].icon = ICON_CHAPTERS;
     snprintf(v.rows[SET_SHEETS].label, sizeof(v.rows[0].label), "Info sheets");
     snprintf(v.rows[SET_SHEETS].value, sizeof(v.rows[0].value), "%s", s->info_sheets ? "On" : "Off");
@@ -1293,17 +1436,20 @@ static void draw_app_name(canvas *c, int y)
 }
 
 /* At the bottom right: the buttons that open the settings and the manual. */
-static void draw_hints(canvas *c, int y)
+static void draw_hints(canvas *c, int y, int back)
 {
     const char *key = plat_keyboard_ui() ? "F1" : "START", *lr = plat_keyboard_ui() ? "Q/E" : "L/R";
     int w = osd_button_width(ICON_BUTTON_TRIANGLE, 1) + 6 + canvas_text_width("Settings", 1);
     int mw = osd_key_width(key) + 6 + canvas_text_width("Manual", 1);
     int lw = osd_key_width(lr) + 6 + canvas_text_width("Letter", 1);
+    int bw = osd_button_width(ICON_BUTTON_CIRCLE, 1) + 6 + canvas_text_width("Back", 1);
     int x = UI_W - 20 - w;
 
     osd_draw_hint(c, x, y - 4, ICON_BUTTON_TRIANGLE, "Settings");
     osd_draw_key_hint(c, x - 24 - mw, y - 4, key, "Manual");
     osd_draw_key_hint(c, x - 48 - mw - lw, y - 4, lr, "Letter");
+    if (back)   /* inside a folder: ○ goes back to the one it is in */
+        osd_draw_hint(c, x - 72 - mw - lw - bw, y - 4, ICON_BUTTON_CIRCLE, "Back");
 }
 
 /* A disc without ICON0 or ICON1 (Monster Hunter Portable Rookie's Guide, which shows none on a
@@ -1337,8 +1483,14 @@ static void draw_front(library *l)
     }
     /* On the backdrop (a disc without PIC1), keep clear of its film strips. */
     draw_app_name(c, l->bg ? 18 : 72);
+    if (l->trail_n > 0) {
+        /* the open folder, under the app name */
+        char name[64];
+        snprintf(name, sizeof(name), "%.63s", file_name(l->dirs));
+        canvas_text(c, 20, (l->bg ? 18 : 72) + 40, 2, RGBA(255, 255, 255, 220), name);
+    }
     if (!l->settings_open)
-        draw_hints(c, l->bg ? UI_H - 18 : UI_H - 72);
+        draw_hints(c, l->bg ? UI_H - 18 : UI_H - 72, l->trail_n > 0);
     if (l->notice[0] && !l->settings_open) {
         int y = (l->bg ? UI_H - 18 : UI_H - 72) - 30 - (l->scanning || l->sheet_shown >= 0 ? 34 : 0);
         int w = canvas_text_width(l->notice, 1);
@@ -1424,7 +1576,7 @@ static void front_key(library *l, unsigned char *key, size_t size)
     memset(&k, 0, sizeof(k));
     k.bg = l->bg;
     k.show_info = l->show_info;
-    k.bare = !d->icon0 && !l->icon && !l->pic0 && !l->settings_open;
+    k.bare = (!d->icon0 && !l->icon && !l->pic0 && !l->settings_open) || d->folder;
     k.settings_open = l->settings_open;
     k.settings_row = l->settings_row;
     k.keys = plat_keyboard_ui();
@@ -1693,6 +1845,8 @@ static void write_sheets(library *l)
     int total = 0;
 
     for (int i = 0; i < l->count; i++) {
+        if (l->discs[i].folder)
+            continue;
         infosheet_path(l->discs[i].path, sheet, sizeof(sheet));
         total += !plat_file_exists(sheet);
     }
@@ -1701,6 +1855,8 @@ static void write_sheets(library *l)
     l->sheet_done = 0;
     plat_mutex_unlock(l->cache_lock);
     for (int i = 0; i < l->count && total; i++) {
+        if (l->discs[i].folder)
+            continue;
         infosheet_path(l->discs[i].path, sheet, sizeof(sheet));
         if (plat_file_exists(sheet))
             continue;
@@ -1790,6 +1946,7 @@ static void start_scan(library *l)
     list_ctx ctx;
 
     memset(&ctx, 0, sizeof(ctx));
+    ctx.group = settings_get()->group_folders;
     for (const char *p = l->dirs; *p;) {
         char one[256];
         size_t n = strcspn(p, ";");
@@ -1836,6 +1993,21 @@ static void scan_update(library *l)
         load_resume_mark(&l->discs[i]);
     if (read > old)
         l->ui_dirty = 1;
+    if (l->want[0]) {
+        /* back from a folder: select it again once it is listed */
+        int at = -1;
+        for (int i = 0; i < l->scan_total && at < 0; i++)
+            if (strcmp(l->discs[i].path, l->want) == 0)
+                at = i;
+        if (at < 0)
+            l->want[0] = 0;
+        else if (at < l->count) {
+            l->sel = at;
+            l->want[0] = 0;
+            l->moved_us = plat_time_us();
+            tell_worker(l, 0);
+        }
+    }
     if (old == 0 && read > 0) {
         l->loaded = -1;
         tell_worker(l, 0);
@@ -1849,7 +2021,71 @@ static void scan_update(library *l)
     plat_log("library: %d discs in total, read in %.1f s\n", l->count, (plat_time_us() - l->scan_start_us) / 1e6);
 }
 
-const char *library_dirs(const library *l) { return l->dirs; }
+int library_is_folder(const library *l, int index)
+{
+    return index >= 0 && index < l->count && l->discs[index].folder;
+}
+
+/* Closes l and opens dirs in its place, with the trail given and want selected once listed;
+   forget empties the info cache first. */
+static library *reopen(library *l, const char *dirs, int trail_n, char (*trail)[512], char (*trail_sel)[512],
+                       const char *want, int forget)
+{
+    static char d[512], t[LIB_TRAIL][512], ts[LIB_TRAIL][512], w[512];
+    library *n;
+
+    snprintf(d, sizeof(d), "%s", dirs);
+    snprintf(w, sizeof(w), "%s", want ? want : "");
+    memcpy(t, trail, sizeof(t));
+    memcpy(ts, trail_sel, sizeof(ts));
+    library_close(l);
+    if (forget)
+        info_clear();                 /* Reload movies: every disc read again, for discs changed on the card */
+    if ((n = library_open(d)) == NULL)
+        return NULL;
+    n->trail_n = trail_n;
+    memcpy(n->trail, t, sizeof(t));
+    memcpy(n->trail_sel, ts, sizeof(ts));
+    snprintf(n->want, sizeof(n->want), "%s", w);
+    return n;
+}
+
+library *library_enter(library *l, int index)
+{
+    char folder[512];
+
+    if (!library_is_folder(l, index) || l->trail_n >= LIB_TRAIL)
+        return l;
+    snprintf(folder, sizeof(folder), "%s", l->discs[index].path);
+    memcpy(l->trail[l->trail_n], l->dirs, sizeof(l->dirs));   /* both 512 bytes, 0-terminated */
+    snprintf(l->trail_sel[l->trail_n], sizeof(l->trail_sel[0]), "%s", folder);
+    plat_log("library: open folder %s\n", folder);
+    return reopen(l, folder, l->trail_n + 1, l->trail, l->trail_sel, NULL, 0);
+}
+
+library *library_back(library *l)
+{
+    int n = l->trail_n - 1;
+
+    if (n < 0)
+        return l;
+    return reopen(l, l->trail[n], n, l->trail, l->trail_sel, l->trail_sel[n], 0);
+}
+
+library *library_reload(library *l)
+{
+    char sel[512] = "";
+
+    if (l->count > 0)
+        snprintf(sel, sizeof(sel), "%s", l->discs[l->sel].path);
+    if (l->reload == LIB_REGROUP && l->trail_n > 0) {
+        /* the folders change shape: back to the top, on the folder that was open */
+        snprintf(sel, sizeof(sel), "%s", l->trail_sel[0]);
+        snprintf(l->dirs, sizeof(l->dirs), "%s", l->trail[0]);
+        l->trail_n = 0;
+    }
+    return reopen(l, l->dirs, l->trail_n, l->trail, l->trail_sel, sel, l->reload == LIB_RELOAD);
+}
 
 library *library_open(const char *dir)
 {
@@ -2281,6 +2517,8 @@ int library_update(library *l, uint32_t pressed)
         l->ui_dirty = 1;
         pressed = 0;
     }
+    if ((pressed & PLAT_BTN_CIRCLE) && l->trail_n > 0)
+        return -4;                    /* back to the folder this one is in */
     if ((pressed & PLAT_BTN_CROSS) && l->discs[l->sel].no_movie) {
         library_notice(l, "No movie in this image: UMD_VIDEO/PLAYLIST.UMD is missing");
         pressed &= ~PLAT_BTN_CROSS;
@@ -2433,8 +2671,11 @@ void library_close(library *l)
         release_devices(l);
     for (int i = 0; i < CACHE_N; i++)
         free_media(&l->cache[i]);
-    for (int i = 0; i < l->scan_total; i++)
+    for (int i = 0; i < l->scan_total; i++) {
+        if (i < l->scan_read)
+            info_put(&l->discs[i]);   /* read: kept for the next library */
         free(l->discs[i].icon0);
+    }
     free(l->discs);
     plat_cond_destroy(l->cache_cond);
     plat_mutex_destroy(l->cache_lock);

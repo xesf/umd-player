@@ -106,6 +106,12 @@ int osd_draw_status(canvas *c, int right, int top, const char *clock, int batter
     return w;
 }
 
+/* The menu panel's top: a little above the middle, or in the middle when that leaves it no room. */
+static int menu_top(int h, int ch)
+{
+    return (ch - h) / 2 - 10 >= 0 ? (ch - h) / 2 - 10 : (ch - h) / 2;
+}
+
 int osd_visible(const osd_view *v)
 {
     return v->menu_open || v->toast[0] || v->show_bar || v->show_status;
@@ -115,7 +121,7 @@ void osd_draw_menu(const osd_view *v, canvas *c)
 {
     int sub = v->subheader[0] != 0;
     int h = PAD + LINE + (sub ? 14 : 0) + PAD + v->row_count * ROW_H + PAD + 2 * 20 + PAD;
-    int x = c->w - PANEL_W - 24, y = (c->h - h) / 2 - 10, hx;
+    int x = c->w - PANEL_W - 24, y = menu_top(h, c->h), hx;
     char head[64];
 
     /* The disc name, cut to the panel width. */
@@ -211,7 +217,7 @@ static int band_rows(const osd_view *v, int b, int ch, int *y0, int *y1)
         return v->toast[0] || v->show_status;
     case BAND_MENU: {
         int h = PAD + LINE + (v->subheader[0] ? 14 : 0) + PAD + v->row_count * ROW_H + PAD + 2 * 20 + PAD;
-        *y0 = (ch - h) / 2 - 10;
+        *y0 = menu_top(h, ch);
         *y1 = *y0 + h;
         return v->menu_open;
     }
