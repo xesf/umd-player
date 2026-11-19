@@ -1,6 +1,8 @@
 # UMD player: build plan
 
-This plan describes how to build a player for UMD Video ISO dumps, written in C with no external libraries. The target is the PS Vita, without Adrenaline and without the PSP firmware. The player also runs on macOS, so we can develop and test it on a computer before we move to the Vita.
+This plan describes how to build a player for UMD Video ISO dumps, written in C with no external libraries. The target is the PS Vita, without Adrenaline and without the PSP firmware. The player also runs on macOS, Windows and Linux.
+
+Status at version 1.0.0: every phase below is done. Version 1 also has three items that were first out of scope: disc menus, compressed dumps, and direct DVD playback. Online covers and reading a physical UMD are still for later.
 
 Status labels used in this document:
 
@@ -155,7 +157,7 @@ Results:
 
 To repeat: `./build/host/umddemux <iso> <outdir> -s 0x80`, then `ffmpeg -v error -i <outdir>/video.264 -f null -`.
 
-### Phase 2: ATRAC3plus decoder (done on the host, Vita speed pending)
+### Phase 2: ATRAC3plus decoder (done)
 
 `src/core/atrac3p/` is the FFmpeg `n7.1` ATRAC3plus decoder, copied with only its `#include` lines changed. `ffcompat.h` and `at3p.c` replace the FFmpeg framework: the bit reader, VLC tables, float helpers, sine windows, and the inverse MDCT.
 
@@ -166,10 +168,7 @@ Results:
 - `tools/at3p_check.sh` decodes every audio track on the 5 discs with our decoder and with FFmpeg. All 13 tracks match within 1 LSB at 16 bits, with an SNR of 134.6 to 137.6 dB.
 - Decoding 140 s of audio takes 1.09 s of CPU on the Mac.
 
-Still to do:
-
-- Measure the decoder on the Vita with `tests/vita/at3p_bench`. The budget is 10% of one core at 333 MHz. If it is over budget, profile it with the **frame-budget** skill. The likely targets are the IPQF filter and the IMDCT, which suit NEON.
-- Check whether the Vita's `SceAudiodec` decodes ATRAC3plus (codec IDs `0x1001` and `0x1002`, guess). Our decoder works, so this is now only a speed option.
+On the Vita (`tests/vita/at3p_bench`), the decoder output is bit-exact with the Mac. It takes 13.8% of one core at 333 MHz, over the 10% budget, but movies play at 333 MHz with it, so the budget was not the limit. `SceAudiodec` was not needed and was not tried. It is still an option if a future feature needs the CPU time.
 
 ### Phase 3: macOS platform and first playback
 
@@ -205,7 +204,7 @@ Check: on each disc, every chapter starts on the same frame as in Adrenaline. Su
 
 Check: the library shows all 5 discs with correct titles and covers, and opens each one.
 
-### Phase 6: Vita platform (in progress)
+### Phase 6: Vita platform (done)
 
 Working on hardware (`cmake -S . -B build/vita && cmake --build build/vita`, then install `build/vita/umdplayer-v<version>.vpk`):
 
@@ -214,10 +213,10 @@ Working on hardware (`cmake -S . -B build/vita && cmake --build build/vita`, the
 - Field-coded discs: in interlaced mode the decoder writes both fields as two half-height pictures, one above the other. The GPU transfer engine splits them into two line-doubled frames, shown 1/59.94 s apart (bob). This takes 2.8 ms per frame; per-line DMA took 47 ms.
 - The shown frame stays within 16 ms of the audio clock.
 
-Still to do on the Vita:
+Done since the first hardware tests:
 
-- About a third of the fields on field-coded discs are skipped, because the audio clock moves in 21 ms steps. Smooth the clock between audio updates.
-- Scale the picture to the display aspect ratio. This needs GXM shaders.
+- The video clock follows the audio clock smoothly between audio updates, so frames come at an even pace. A film coded in fields shows one picture for each pair of fields, a steady 29.97 a second.
+- The picture is scaled to the display aspect ratio with GXM shaders (`src/platform/vita/vita_gfx.c`), with the Fit, Zoom, Fill and Stretch screen modes.
 
 
 Vita test results so far, from `tests/vita/avcdec` and `tests/vita/at3p_bench`:
@@ -240,7 +239,8 @@ Check: the `.vpk` installs with VitaShell. All Phase 3, 4, and 5 checks pass on 
 ### Phase 7: later work
 
 - Disc menus: done. See [research/umd-menus.md](research/umd-menus.md).
-- DVDs: convert them with `dvd2umd` ([plan/dvd-to-umd.md](plan/dvd-to-umd.md)) or play them directly ([plan/dvd-playback.md](plan/dvd-playback.md)). A benchmark on the Vita chose direct playback: it decodes worst-case DVD video at 100 fps on 3 cores at 333 MHz.
+- DVDs: done, played directly. See [plan/dvd-playback.md](plan/dvd-playback.md). A benchmark on the Vita chose direct playback over converting with `dvd2umd` ([plan/dvd-to-umd.md](plan/dvd-to-umd.md)): it decodes worst-case DVD video at 100 fps on 3 cores at 333 MHz.
+- Library folders: done. The Folders setting shows each subfolder as one entry ([GitHub issue #2](https://github.com/xesf/umd-player/issues/2)).
 - Online covers and movie details. Both platforms can make HTTPS requests with no external library (`NSURLSession` on macOS, `sceHttp` and `sceSsl` on the Vita). Google Images has no free API that allows this use, so do not scrape it. Two options to compare:
   - A small cover index in this repo, keyed by the disc ID from `UMD_DATA.BIN`, with images hosted on GitHub. It works offline once cached and needs no API key.
   - TMDB, searched by the title from `PARAM.SFO`. It has better data, but it needs an API key and its terms apply.

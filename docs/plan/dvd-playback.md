@@ -1,6 +1,6 @@
 # DVD playback: plan and decision gate
 
-This plan describes playing DVD images (`VIDEO_TS` folders and DVD ISOs) directly in umdplayer, without conversion. It is the alternative to [dvd-to-umd.md](dvd-to-umd.md). Work happens on the `dvd-research` branch. The Phase 0 benchmark chose direct playback (see [Results](#results-2026-11-16)).
+This plan describes playing DVD images (`VIDEO_TS` folders and DVD ISOs) directly in umdplayer, without conversion. It is the alternative to [dvd-to-umd.md](dvd-to-umd.md). The work was done on the `dvd-research` branch and is in version 1.0.0. The Phase 0 benchmark chose direct playback (see [Results](#results-2026-11-16)).
 
 Status labels used in this document:
 

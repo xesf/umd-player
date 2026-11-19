@@ -12,7 +12,7 @@ The screenshots use placeholder discs. With your discs, the library shows each d
 ## Features
 
 - **Every disc plays**: H.264 on the Vita's hardware decoder, and on computers with the app's own decoder, field-coded discs included; ATRAC3plus audio decoded in software.
-- **A PSP-style library**: each disc's background, animated icon and music; the resume point of every disc.
+- **A PSP-style library**: each disc's background, animated icon and music; the resume point of every disc. Movies in subfolders show in one list, or with Folders set to Grouped, each folder is one entry (a series volume, a genre).
 - **The disc's own menus** ("Start with: Disc"): logos, warnings, menu screens with their animations, and the disc's audio, subtitle, chapter and extras choices.
 - **Interactive movies (UMD-PG)** such as Summer Days: choices, and passwords to carry the story from disc to disc. Discs played through their menus continue where you left them.
 - **Audio and subtitles**: switch tracks while the movie plays; default languages for new discs, subtitles in the Vita's language.
@@ -41,10 +41,10 @@ On Windows, Linux and the Steam Deck, see [UMD Player on computers](docs/desktop
 | Left stick | Scroll the list, faster the further you push | | |
 | Left, Right | | Back or forward 10 s; hold to rewind or fast-forward | Change the value |
 | L, R | | Previous or next title on the disc (episodes, extras) | |
-| Cross | Play the disc | Pause or play | Go to the chosen chapter |
+| Cross | Play the disc, or open a folder | Pause or play | Go to the chosen chapter |
 | Square | Play the disc from the start | Next screen mode | |
 | Triangle | Settings | Options panel | Close it |
-| Circle | | Back to the library (with disc menus: the disc's menu) | Close it |
+| Circle | Back out of a folder | Back to the library (with disc menus: the disc's menu) | Close it |
 | Start | | Pause or play | |
 | Select | Show or hide the disc's name and resume point | Time bar (with disc menus: back to the library) | |
 
@@ -75,7 +75,7 @@ make -C tools                                          # host tools in build/hos
 ./build/host/ac3dectest audio.ac3 -c ref.f32           #   (also dtsdectest; spudump for DVD subtitles)
 ```
 
-GitHub Actions builds the host tools and the VPK on every push and runs the checks that need no disc. A `v*` tag publishes a release with the VPK and sends it to [VitaDB](https://vitadb.rinnegatamante.eu), using the `VITA_SECRET` repository secret. It also builds the desktop players, and a tag attaches the Linux and Windows packages to the release.
+GitHub Actions builds the host tools, the desktop players and the VPK on every push, and runs the checks that need no disc. A `v*` tag publishes a release with the VPK and the macOS, Linux and Windows packages, and sends the VPK to [VitaDB](https://vitadb.rinnegatamante.eu), using the `VITA_SECRET` repository secret. Without Actions, `tools/release.sh` builds the same four packages on a Mac and publishes the release with `gh`.
 
 ## Desktop platforms
 
