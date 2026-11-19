@@ -1,6 +1,6 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define UMDPLAYER_VERSION "0.9.15"
+#define UMDPLAYER_VERSION "1.0.0"
 
 #endif

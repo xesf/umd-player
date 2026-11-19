@@ -110,6 +110,7 @@ Specter has been very helpful playtesting the app.
 UMD Player is copyright (c) 2026 xesf and released under the [MIT License](LICENSE), with these exceptions:
 
 - The ATRAC3plus decoder in `src/core/atrac3p/` is derived from FFmpeg and is under the [GNU LGPL 2.1 or later](src/core/atrac3p/COPYING.LGPLv2.1).
+- The DTS core decoder in `src/core/dca/` is derived from FFmpeg and is under the same [GNU LGPL 2.1 or later](src/core/atrac3p/COPYING.LGPLv2.1).
 - The GXM shaders in `src/platform/vita/vita_shaders.c` are from libvita2d (MIT, Sergi Granell).
 - The 8x8 font in `src/core/font8x8.c` is public domain.
 
