@@ -67,6 +67,7 @@ Press △ in the library. Use Up and Down to choose a row, Left and Right to cha
 | Info sheets | Off, On | On writes an info sheet for each disc that has none. Off (the default) writes nothing. |
 | Logs | On, Off | On (the default) writes what the player does to `log.txt` in the data folder (`ux0:data/umdplayer` on the Vita). Send this file with a bug report. |
 | Skip clips | Off, On | On lets ✕ or START end any clip on a disc (a logo, a warning, an intro or a transition), even one the disc does not let you skip. On a DVD it ends a clip the same way, from the disc menus, and ends any title shorter than 15 minutes (a trailer, a logo, a warning). The menus and the movie work as usual. Use it to reach a menu faster when you test a disc. Off is the default. |
+| Reload movies | ✕ | Lists the movie folders again, so discs you added or removed show up without closing the app. |
 
 A disc you have watched keeps its own audio, subtitle and screen choices.
 

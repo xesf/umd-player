@@ -202,6 +202,7 @@ struct library {
     canvas ui;
     plat_present_info info;
     int ui_dirty;
+    int reload;                      /* set from the settings: library_update asks the app to open the library again */
     int show_info;                   /* SELECT toggles the title and resume panel */
     char notice[64];                 /* a message above the hints, until notice_until */
     uint64_t notice_until;
@@ -1180,7 +1181,7 @@ static void fill_icon_corners(library *l)
 
 /* ---- the settings panel (△) ---- */
 
-enum { SET_START, SET_SCREEN, SET_AUDIO, SET_SUBS, SET_SHEETS, SET_LOGS, SET_SKIP, SET_ROWS };
+enum { SET_START, SET_SCREEN, SET_AUDIO, SET_SUBS, SET_SHEETS, SET_LOGS, SET_SKIP, SET_RELOAD, SET_ROWS };
 
 static int lang_index(const char *code)
 {
@@ -1199,6 +1200,12 @@ static void settings_input(library *l, uint32_t pressed)
         l->settings_open = 0;
         l->ui_dirty = 1;
         l->marks_stale = 1;           /* "Start with" decides which resume point a disc shows */
+        settings_save();
+        return;
+    }
+    if ((pressed & PLAT_BTN_CROSS) && l->settings_row == SET_RELOAD) {
+        l->settings_open = 0;
+        l->reload = 1;
         settings_save();
         return;
     }
@@ -1272,6 +1279,9 @@ static void draw_settings(library *l)
     v.rows[SET_SKIP].icon = ICON_FORWARD;
     snprintf(v.rows[SET_SKIP].label, sizeof(v.rows[0].label), "Skip clips");
     snprintf(v.rows[SET_SKIP].value, sizeof(v.rows[0].value), "%s", s->skip_clips ? "On" : "Off");
+    v.rows[SET_RELOAD].icon = ICON_PLAY;
+    snprintf(v.rows[SET_RELOAD].label, sizeof(v.rows[0].label), "Reload movies");
+    snprintf(v.rows[SET_RELOAD].value, sizeof(v.rows[0].value), "%s", "Go");
     osd_draw_menu(&v, &l->ui);
 }
 
@@ -1839,6 +1849,8 @@ static void scan_update(library *l)
     plat_log("library: %d discs in total, read in %.1f s\n", l->count, (plat_time_us() - l->scan_start_us) / 1e6);
 }
 
+const char *library_dirs(const library *l) { return l->dirs; }
+
 library *library_open(const char *dir)
 {
     library *l = calloc(1, sizeof(*l));
@@ -2260,6 +2272,8 @@ int library_update(library *l, uint32_t pressed)
     if (l->settings_open) {
         settings_input(l, pressed);
         pressed = 0;
+        if (l->reload)
+            return -3;
     }
     if (pressed & PLAT_BTN_TRIANGLE) {
         l->settings_open = 1;

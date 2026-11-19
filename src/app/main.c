@@ -197,6 +197,13 @@ int app_frame(void)
         return lib != NULL;   /* back to the library, or quit after a direct play */
     }
     pick = library_update(lib, pressed);
+    if (pick == -3) {   /* Reload movies: list the folders again */
+        char dirs[512];
+        snprintf(dirs, sizeof(dirs), "%s", library_dirs(lib));
+        library_close(lib);
+        lib = library_open(dirs);
+        return lib != NULL;
+    }
     if (pick == -2)
         return 0;
     if (pick >= 0) {
