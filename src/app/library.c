@@ -1421,7 +1421,7 @@ static void draw_settings(library *l)
     v.menu_row = l->settings_row;
     plat_language(sys);
     snprintf(v.header, sizeof(v.header), "SETTINGS");
-    snprintf(v.subheader, sizeof(v.subheader), "For discs not played yet. System: %s", lang_name(sys));
+    snprintf(v.subheader, sizeof(v.subheader), "For new discs. System: %s", lang_name(sys));
     v.rows[SET_START].icon = ICON_PLAY;
     snprintf(v.rows[SET_START].label, sizeof(v.rows[0].label), "Start with");
     snprintf(v.rows[SET_START].value, sizeof(v.rows[0].value), "%s", s->start_disc ? "Disc" : "Movie");
