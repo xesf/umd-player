@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.0 (2026-11-19)
+## v1.0.0 (2026-12-01)
 
 - DVD-Video: the player now plays decrypted DVD images (`.iso`, with ISO 9660 or UDF) on the Vita and on computers. MPEG-2 video is decoded by the app on up to three of the Vita's cores at the playback clock, with AC-3, DTS, LPCM and MPEG audio, subtitles (forced ones too), chapters and angles. With Start with: Disc, a DVD plays through its own menus, with its buttons, stills and the operations the disc allows. Skip clips works on DVDs as on UMDs. A picture from the film is the DVD's cover in the library. The app does not decrypt DVDs.
 - New setting, Folders: Grouped shows each subfolder of the movie folders as one entry: a folder icon with its first disc's icon inside, the folder's name, and the number of discs in it. ✕ opens a folder and ○ goes back. Folders inside folders work the same way. All movies, the default, keeps every disc in one list, as before. Requested in issue #2.
