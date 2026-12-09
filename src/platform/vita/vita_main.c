@@ -1,4 +1,6 @@
-/* Vita: input and the main loop. Starts the disc library on ux0:umd/ and ux0:pspemu/ISO/VIDEO/.
+/* Vita: input and the main loop. Starts the disc library on umd/ and pspemu/ISO/VIDEO/ of ux0 (the
+   memory card or an SD2Vita), uma0 (an SD2Vita beside the memory card) and imc0 (the internal
+   storage of the Vita Slim and the PS TV).
    Logs go to ux0:data/umdplayer/log.txt. */
 #include "../platform.h"
 #include "vita_video.h"
@@ -15,7 +17,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/power.h>
 
-#define ISO_DIR "ux0:umd;ux0:pspemu/ISO/VIDEO"
+#define ISO_DIR "ux0:umd;ux0:pspemu/ISO/VIDEO;uma0:umd;uma0:pspemu/ISO/VIDEO;imc0:umd;imc0:pspemu/ISO/VIDEO"
 #define LOG_DIR "ux0:data/umdplayer"
 
 int _newlib_heap_size_user = 96 * 1024 * 1024;

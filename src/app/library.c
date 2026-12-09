@@ -2182,6 +2182,29 @@ static void draw_loading(library *l)
 }
 
 /* No discs: say where to put them. × lists the folders again. */
+static void ignore_entry(void *user, const char *name, int is_dir)
+{
+    (void)user;
+    (void)name;
+    (void)is_dir;
+}
+
+/* Whether the empty library names a folder: on the Vita, only folders on partitions that are
+   mounted (uma0 needs an SD2Vita, imc0 a Vita Slim or PS TV). A path without a device name, or
+   with a Windows drive letter, is always named. */
+static int folder_named(const char *dir)
+{
+    char root[16];
+    const char *colon = strchr(dir, ':');
+    size_t n = colon ? (size_t)(colon - dir) + 1 : 0;
+
+    if (n <= 2 || n >= sizeof(root))
+        return 1;
+    memcpy(root, dir, n);
+    root[n] = 0;
+    return plat_list_dir(root, ignore_entry, NULL) == 0;
+}
+
 static void draw_empty(library *l)
 {
     canvas *c = &l->ui;
@@ -2203,7 +2226,7 @@ static void draw_empty(library *l)
         char one[256];
         size_t n = strcspn(p, ";");
         snprintf(one, sizeof(one), "%.*s/", (int)(n < sizeof(one) - 1 ? n : sizeof(one) - 2), p);
-        if (n) {
+        if (n && folder_named(one)) {
             canvas_text(c, (UI_W - canvas_text_width(one, 2)) / 2, y, 2, RGBA(255, 255, 255, 255), one);
             y += 28;
         }

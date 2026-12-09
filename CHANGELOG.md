@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The library also lists the discs in `umd/` and `pspemu/ISO/VIDEO/` on `uma0:` (an SD2Vita beside the memory card) and `imc0:` (the internal storage of the Vita Slim and the PS TV), together with those on `ux0:`. With no movies, the library names only the folders on partitions that are mounted.
+
 ## v1.0.0 (2026-12-01)
 
 - DVD-Video: the player now plays decrypted DVD images (`.iso`, with ISO 9660 or UDF) on the Vita and on computers. MPEG-2 video is decoded by the app on up to three of the Vita's cores at the playback clock, with AC-3, DTS, LPCM and MPEG audio, subtitles (forced ones too), chapters and angles. With Start with: Disc, a DVD plays through its own menus, with its buttons, stills and the operations the disc allows. Skip clips works on DVDs as on UMDs. A picture from the film is the DVD's cover in the library. The app does not decrypt DVDs.

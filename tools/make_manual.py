@@ -146,8 +146,9 @@ def main():
     p.para('UMD Player plays UMD Video discs (the movies, episodes and concerts sold on UMD for '
            'the PSP) from disc images, without Adrenaline.')
     p.para('Turn on "Enable unsafe homebrew" in the HENkaku settings. Adrenaline needs it too.')
-    p.para('Copy .iso, .cso or .zso images of UMD Video discs to either folder:')
-    p.rows([('', 'ux0:umd/'), ('', 'ux0:pspemu/ISO/VIDEO/')], key_w=40)
+    p.para('Copy .iso, .cso or .zso images of UMD Video discs to umd/ or pspemu/ISO/VIDEO/ on ux0, '
+           'uma0 (an SD2Vita beside the memory card) or imc0 (Vita Slim, PS TV), for example:')
+    p.rows([('', 'ux0:umd/'), ('', 'uma0:pspemu/ISO/VIDEO/')], key_w=40)
     p.y += 6
     p.para('A PSP with custom firmware can dump a UMD over USB. Only UMD Video discs play, not PSP '
            'games. With no movies, the library shows these folders; press Cross to look again.')

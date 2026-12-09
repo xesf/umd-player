@@ -1,5 +1,5 @@
 /* umdplayer: browse the UMD Video ISOs in a folder and play them.
-   umdplayer <folder>             disc library (on the Vita: ux0:umd and ux0:pspemu/ISO/VIDEO)
+   umdplayer <folder>             disc library (on the Vita: umd and pspemu/ISO/VIDEO on ux0, uma0 and imc0)
    umdplayer <iso> [-t n] [-a n]  play one disc directly, then quit */
 #include <stdio.h>
 #include <stdlib.h>

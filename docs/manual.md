@@ -14,10 +14,18 @@ UMD Player appears on the home screen with a UMD caddy icon. Its LiveArea has a 
 
 ## Add your movies
 
-Copy disc images to either folder on the memory card:
+Copy disc images to either folder:
 
-- `ux0:umd/`
-- `ux0:pspemu/ISO/VIDEO/` (the folder Adrenaline users already have)
+- `umd/`
+- `pspemu/ISO/VIDEO/` (the folder Adrenaline users already have)
+
+The folders can be on any of these partitions, and the library lists the discs of all of them together:
+
+- `ux0:`, the memory card, or an SD2Vita mounted in its place
+- `uma0:`, an SD2Vita mounted beside the memory card
+- `imc0:`, the internal storage of the Vita Slim and the PS TV
+
+For example, `ux0:umd/` or `uma0:pspemu/ISO/VIDEO/`. The settings, resume points and log stay on `ux0:`.
 
 UMD Player reads `.iso`, `.cso` and `.zso` files, also in subfolders up to three levels deep, so you can sort movies by genre or country (`ux0:umd/Action/`). A file in two places shows once. To see each folder as one entry instead, set Folders to Grouped (see [Folders](#folders)).
 
@@ -179,8 +187,8 @@ Deleting a file resets what it holds.
 
 | Problem | What to do |
 |---|---|
-| The library is empty | Check that the files are in `ux0:umd/` or `ux0:pspemu/ISO/VIDEO/` and end in `.iso`, `.cso` or `.zso`. Press ✕ to look again. |
-| Movies in `ux0:pspemu` are missing | Turn on "Enable unsafe homebrew" in the HENkaku settings. |
+| The library is empty | Check that the files are in `umd/` or `pspemu/ISO/VIDEO/` on `ux0:`, `uma0:` or `imc0:`, and end in `.iso`, `.cso` or `.zso`. The screen names the folders on the partitions that are mounted. Press ✕ to look again. |
+| Movies in `pspemu`, on `uma0:` or on `imc0:` are missing | Turn on "Enable unsafe homebrew" in the HENkaku settings. |
 | The LiveArea still shows an old version after an update | Delete the app and install the new VPK again. |
 | A movie freezes or stutters | Send `ux0:data/umdplayer/log.txt` with the bug report. Its `stall:` lines show what stopped. |
 | A disc's menus misbehave | Use "Start with: Movie" for that disc, and report the disc and what you did. |

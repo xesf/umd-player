@@ -27,7 +27,7 @@ The screenshots use placeholder discs. With your discs, the library shows each d
 
 1. Install `umdplayer-v<version>.vpk` from the [releases](https://github.com/xesf/umd-player/releases) with VitaShell.
 2. Turn on "Enable unsafe homebrew" in the HENkaku settings (Adrenaline needs it too).
-3. Copy UMD Video disc images (and DVD images, if you like) to `ux0:umd/` or `ux0:pspemu/ISO/VIDEO/`.
+3. Copy UMD Video disc images (and DVD images, if you like) to `umd/` or `pspemu/ISO/VIDEO/` on `ux0:`, `uma0:` (an SD2Vita beside the memory card) or `imc0:` (Vita Slim, PS TV).
 
 The [manual](docs/manual.md) covers every screen and control; the app's LiveArea has a Manual button with a short version.
 
