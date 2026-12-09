@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.1 (2026-12-09)
 
 - The library also lists the discs in `umd/` and `pspemu/ISO/VIDEO/` on `uma0:` (an SD2Vita beside the memory card) and `imc0:` (the internal storage of the Vita Slim and the PS TV), together with those on `ux0:`. With no movies, the library names only the folders on partitions that are mounted.
 
