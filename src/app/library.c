@@ -2252,6 +2252,14 @@ static void draw_empty(library *l)
     l->ui_dirty = 0;
 }
 
+/* A tap anywhere on the empty library looks again, as ✕ does: a phone may have no buttons. */
+static int empty_tapped(library *l)
+{
+    int x, y, down = plat_touch(&x, &y), tapped = !down && l->touch_down;
+    l->touch_down = down;
+    return tapped;
+}
+
 /* The touch screen, as buttons. Dragging up or down moves through the list, a disc per
    DRAG_STEP; a tap on the selected disc plays it, and a tap on one above or below selects it. */
 static uint32_t touch_buttons(library *l)
@@ -2535,7 +2543,7 @@ int library_update(library *l, uint32_t pressed)
         }
     }
     if (l->count == 0) {
-        if (pressed & PLAT_BTN_CROSS) {
+        if ((pressed & PLAT_BTN_CROSS) || empty_tapped(l)) {
             start_scan(l);
             return -1;
         }
