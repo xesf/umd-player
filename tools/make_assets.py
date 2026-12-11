@@ -366,8 +366,17 @@ def backdrop(png_path, c_path):
     open(c_path, 'w').write('\n'.join(lines) + '\n')
 
 
+# The Vita keeps the LiveArea it has drawn until content-rev changes, so it follows the
+# version: 1.0.1 gives 10001. A hand-kept number was forgotten after v0.9.13, and the Vita went
+# on showing the v0.9.9 background.
+def content_rev():
+    parts = (app_version().split('.') + ['0', '0', '0'])[:3]
+    major, minor, patch = (int(p) if p.isdigit() else 0 for p in parts)
+    return major * 10000 + minor * 100 + patch
+
+
 TEMPLATE = '''<?xml version="1.0" encoding="utf-8"?>
-<livearea style="a1" format-ver="01.00" content-rev="57">
+<livearea style="a1" format-ver="01.00" content-rev="%d">
   <livearea-background>
     <image>bg.png</image>
   </livearea-background>
@@ -385,7 +394,7 @@ def main():
     icon0(os.path.join(out, 'icon0.png'))
     bg(os.path.join(live, 'bg.png'))
     startup(os.path.join(live, 'startup.png'))
-    open(os.path.join(live, 'template.xml'), 'w').write(TEMPLATE)
+    open(os.path.join(live, 'template.xml'), 'w').write(TEMPLATE % content_rev())
     if len(sys.argv) <= 1:
         os.makedirs(os.path.join(ROOT, 'assets', 'app'), exist_ok=True)
         backdrop(os.path.join(ROOT, 'assets', 'app', 'backdrop.png'),

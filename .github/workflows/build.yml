@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install test tools
         run: sudo apt-get update && sudo apt-get install -y clang lz4
+      - name: Check the Vita images match the version
+        run: python3 -I tools/assets_check.py
       - name: Build the host tools
         run: make -C tools CC=clang
       - name: Check the CSO and ZSO readers

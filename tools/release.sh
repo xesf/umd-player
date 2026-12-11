@@ -20,6 +20,9 @@ out=build/release
 pkg=build/release/pkg
 publish=0
 [ "$1" = "--publish" ] && publish=1
+
+# The LiveArea background, its content-rev and the manual's cover carry the version.
+python3 -I tools/assets_check.py
 : "${VITASDK:=$HOME/vitasdk}"
 export VITASDK PATH="$VITASDK/bin:$PATH"
 

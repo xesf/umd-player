@@ -81,6 +81,8 @@ make -C tools                                          # host tools in build/hos
 
 GitHub Actions builds the host tools, the desktop players and the VPK on every push, and runs the checks that need no disc. A `v*` tag publishes a release with the VPK, the macOS, Linux and Windows packages and the Android APK, and sends the VPK to [VitaDB](https://vitadb.rinnegatamante.eu), using the `VITA_SECRET` repository secret. Without Actions, `tools/release.sh` builds the same five packages on a Mac and publishes the release with `gh`.
 
+To release, change the version in `src/app/version.h`, then draw the Vita images again with `python3 -I tools/make_assets.py && python3 -I tools/make_manual.py`. The LiveArea background and the manual's cover show the version. The LiveArea's `content-rev` follows the version, so the Vita draws the new background instead of the one it cached. Commit, tag `v<version>` and push the tag. `tools/assets_check.py` fails the build, and `tools/release.sh`, when the images do not match the version.
+
 ## Computer and Android platforms
 
 | Platform | Code | Video | Audio | Input |

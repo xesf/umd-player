@@ -3,6 +3,9 @@
 
     python3 -I tools/make_manual.py [out_dir]     (default: assets/vita/manual)
 
+With out_dir, the keyboard page and manual_png.c go there too, not into the tree
+(tools/assets_check.py uses that).
+
 The pages are 960x544 indexed PNGs named 001.png, 002.png and so on; CMakeLists.txt puts
 them in the VPK as sce_sys/manual/. They follow docs/manual.md, on the film-strip backdrop
 of the LiveArea, with screenshots from docs/manual/. Standard library only; the drawing
@@ -249,10 +252,11 @@ def main():
             ('Tab', 'Select (Back)'), ('F1', 'This manual'), ('F11', 'Full screen (Control-F11 on a Mac)'),
             ('Mouse', 'The touch screen: click to tap, drag to swipe'),
             ('Wheel', 'Scroll the disc list')], key_w=250, chars=34)
-    keys = os.path.join(ROOT, 'assets', 'app', 'manual_keys.png')
+    in_tree = len(sys.argv) <= 1
+    keys = os.path.join(ROOT, 'assets', 'app', 'manual_keys.png') if in_tree else os.path.join(out, 'manual_keys.png')
     A.save(p.c, keys)
     embed([keys] + [os.path.join(out, '%03d.png' % n) for n in range(1, PAGES + 1)],
-          os.path.join(ROOT, 'src', 'app', 'manual_png.c'))
+          os.path.join(ROOT, 'src', 'app', 'manual_png.c') if in_tree else os.path.join(out, 'manual_png.c'))
 
 
 def embed(paths, c_path):
