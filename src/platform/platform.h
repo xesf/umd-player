@@ -5,7 +5,7 @@
 #include "../core/umd_source.h"
 
 /* The only interface between the portable player (src/app, src/core) and an OS.
-   Implementations: src/platform/macos, src/platform/vita. */
+   Implementations: src/platform/vita, macos, windows, linux and android. */
 
 /* ---- App entry points, called by the platform ----
    The platform owns the main loop because Cocoa must run on the main thread. */

@@ -9,6 +9,10 @@
 #                            screen for RUN_SECONDS, saving build/linux-docker/snapshot.ppm (with XQuartz,
 #                            LINUX_DISPLAY=host.docker.internal:0 opens a window instead)
 #   ARGS=umd/movie.iso       what to open (a folder or a disc image); none: the default folder
+# Android: make apk builds build/android/umdplayer-v<version>-android.apk (arm64-v8a and x86_64) with the
+# SDK and NDK in ANDROID_HOME (default ~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux);
+# make PLATFORM=android ANDROID_ABI=arm64-v8a builds the library alone; make run-android installs
+# the APK on the device adb sees and starts it.
 # Mac app: make app builds build/macos/UMDPlayer.app; ARCHS="arm64 x86_64" makes it universal
 # (in build/macos-universal) and needs macOS 11 or later.
 # Host tools: make -C tools. The Vita build uses CMake: see the README.
@@ -23,6 +27,7 @@ ifeq ($(PLATFORM),)
   endif
 endif
 
+PLAT_CFLAGS = -std=gnu99 -O2 -g -Wall -Wextra
 CFLAGS ?= -std=c99 -O2 -g -Wall -Wextra -Wpedantic -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 AT3P_CFLAGS = -Wno-pointer-sign -Wno-unused-parameter -Wno-sign-compare -Wno-parentheses
 BUILD = build/$(PLATFORM)
@@ -67,6 +72,30 @@ else ifeq ($(PLATFORM),windows)
   AT3P_CFLAGS += -Wno-overflow
   LIBS = -mwindows -static -lwinmm -lgdi32 -lshell32
   TARGET = $(BUILD)/umdplayer.exe
+else ifeq ($(PLATFORM),android)
+  # NativeActivity loads libumdplayer.so; Android 8 (API 26) brings AAudio.
+  ifeq ($(UNAME),Darwin)
+    ANDROID_HOME ?= $(HOME)/Library/Android/sdk
+    NDK_HOST = darwin-x86_64
+  else
+    ANDROID_HOME ?= $(HOME)/Android/Sdk
+    NDK_HOST = linux-x86_64
+  endif
+  ANDROID_NDK ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/ndk/*)))
+  ANDROID_ABI ?= arm64-v8a
+  ANDROID_API = 26
+  NDK_TRIPLE_arm64-v8a = aarch64-linux-android
+  NDK_TRIPLE_x86_64 = x86_64-linux-android
+  NDK_TRIPLE_armeabi-v7a = armv7a-linux-androideabi
+  CC = $(ANDROID_NDK)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin/$(NDK_TRIPLE_$(ANDROID_ABI))$(ANDROID_API)-clang
+  BUILD = build/android/$(ANDROID_ABI)
+  CFLAGS += -fPIC
+  PLAT_CFLAGS += -fPIC
+  AT3P_CFLAGS += -Wno-overflow
+  PLAT = src/platform/posix/posix_sys.c src/platform/android/android_main.c src/platform/android/android_audio.c $(SOFT)
+  # 16 KB pages: Android 15 devices may use them
+  LIBS = -shared -Wl,-z,max-page-size=16384 -Wl,--no-undefined -landroid -llog -laaudio -lm
+  TARGET = $(BUILD)/libumdplayer.so
 endif
 
 OBJS = $(patsubst %.c,$(BUILD)/%.o,$(CORE) $(APP) $(PLAT)) $(patsubst %.c,$(BUILD)/%.o,$(AT3P)) $(EXTRA_OBJS)
@@ -83,7 +112,7 @@ $(BUILD)/src/core/atrac3p/%.o: src/core/atrac3p/%.c $(wildcard src/core/atrac3p/
 # Platform code uses system headers that are not strict C99.
 $(BUILD)/src/platform/%.o: src/platform/%.c $(wildcard src/platform/*.h src/platform/*/*.h)
 	@mkdir -p $(dir $@)
-	$(CC) -std=gnu99 -O2 -g -Wall -Wextra -c -o $@ $<
+	$(CC) $(PLAT_CFLAGS) -c -o $@ $<
 
 $(BUILD)/%.o: %.c $(wildcard src/core/*.h src/core/dca/*.h src/app/*.h src/platform/*.h)
 	@mkdir -p $(dir $@)
@@ -149,7 +178,19 @@ else
 	@echo "picture: build/linux-docker/snapshot.ppm"
 endif
 
+# The APK: one library per ABI in ANDROID_ABIS, packed and signed by tools/android_apk.sh.
+ANDROID_ABIS ?= arm64-v8a x86_64
+APK = build/android/umdplayer-v$(VERSION)-android.apk
+
+apk:
+	for abi in $(ANDROID_ABIS); do $(MAKE) PLATFORM=android ANDROID_ABI=$$abi || exit 1; done
+	sh tools/android_apk.sh $(APK) $(VERSION) $(ANDROID_ABIS)
+
+run-android: apk
+	adb install -r $(APK)
+	adb shell am start -n io.github.xesf.umdplayer/android.app.NativeActivity
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all app clean run run-windows run-linux
+.PHONY: all app apk clean run run-windows run-linux run-android

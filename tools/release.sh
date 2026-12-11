@@ -1,14 +1,16 @@
 #!/bin/sh
-# Builds the four release packages on a Mac, as .github/workflows/build.yml does, and with
+# Builds the five release packages on a Mac, as .github/workflows/build.yml does, and with
 # --publish puts them on a GitHub release for the tag v<version> (the tag must be on GitHub).
 # For when GitHub Actions cannot run.
 #
-#   sh tools/release.sh             build build/release/umdplayer-v<version>-*.{vpk,zip,tar.gz}
+#   sh tools/release.sh             build build/release/umdplayer-v<version>-*.{vpk,zip,tar.gz,apk}
 #   sh tools/release.sh --publish   then create the release, or add missing files to it
 #
 # Needs: Xcode command line tools (the Mac app), mingw-w64 (Windows), Docker running (Linux,
 # built in ubuntu:22.04 for x86_64 so it runs on glibc 2.35 and later, SteamOS included),
-# VitaSDK in $VITASDK or ~/vitasdk (the VPK), and gh logged in for --publish.
+# the Android SDK and NDK (the APK; signed with $ANDROID_KEYSTORE when set, else the debug key:
+# see tools/android_apk.sh), VitaSDK in $VITASDK or ~/vitasdk (the VPK), and gh logged in for
+# --publish.
 # With VITA_SECRET set, --publish also asks VitaDB to copy the VPK from the release.
 set -e
 cd "$(dirname "$0")/.."
@@ -53,6 +55,10 @@ docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src ubuntu:22.04 sh -c
 package linux build/release/linux/umdplayer
 tar -C "$pkg" -czf "$out/umdplayer-v$v-linux-x86_64.tar.gz" umdplayer
 
+echo "== Android"
+make apk
+cp "build/android/umdplayer-v$v-android.apk" "$out/"
+
 echo "== Vita"
 cmake -S . -B build/vita >/dev/null
 cmake --build build/vita
@@ -63,7 +69,7 @@ ls -l "$out"
 [ $publish = 1 ] || exit 0
 
 tag=v$v
-files="$out/umdplayer-v$v.vpk $out/umdplayer-v$v-macos.zip $out/umdplayer-v$v-linux-x86_64.tar.gz $out/umdplayer-v$v-windows-x86_64.zip"
+files="$out/umdplayer-v$v.vpk $out/umdplayer-v$v-macos.zip $out/umdplayer-v$v-linux-x86_64.tar.gz $out/umdplayer-v$v-windows-x86_64.zip $out/umdplayer-v$v-android.apk"
 git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || { echo "release: push the tag $tag first" >&2; exit 1; }
 if gh release view "$tag" >/dev/null 2>&1; then
     gh release upload "$tag" $files --clobber

@@ -1,6 +1,6 @@
 # UMD Player
 
-A UMD Video player for the PS Vita, Windows, Linux (Steam Deck and Steam Machine included) and macOS. It plays the movies, TV episodes and concerts that Sony sold on UMD for the PSP, from `.iso`, `.cso` or `.zso` disc images. On the Vita it runs natively: no Adrenaline, no PSP firmware. It can also play a disc through its own menus, as a PSP does.
+A UMD Video player for the PS Vita, Windows, Linux (Steam Deck and Steam Machine included), macOS and Android. It plays the movies, TV episodes and concerts that Sony sold on UMD for the PSP, from `.iso`, `.cso` or `.zso` disc images. On the Vita it runs natively: no Adrenaline, no PSP firmware. It can also play a disc through its own menus, as a PSP does.
 
 | | |
 |---|---|
@@ -33,6 +33,8 @@ The [manual](docs/manual.md) covers every screen and control; the app's LiveArea
 
 On Windows, Linux and the Steam Deck, see [UMD Player on computers](docs/desktop.md): download the package for your system, copy disc images to the `UMD` folder in your home folder, and run it. Keyboard, gamepad, mouse and touch screen all work. On macOS, build it from source.
 
+On Android 8.0 and later, see [UMD Player on Android](docs/android.md): install the APK, allow "All files access", and copy disc images to the `UMD` folder on the internal storage.
+
 ## Controls
 
 | Button | Library | During a movie | In the options panel |
@@ -52,7 +54,7 @@ On the touch screen, a tap shows or hides the time bar; slide along it and lift 
 
 ## Build
 
-Requirements: a C99 compiler for the host tools and the desktop players, and [VitaSDK](https://vitasdk.org) for the Vita. The player uses only what each system provides: Cocoa and Core Audio on macOS, the Win32 API on Windows, X11 and ALSA on Linux (Debian and Ubuntu: `libx11-dev libasound2-dev`).
+Requirements: a C99 compiler for the host tools and the desktop players, and [VitaSDK](https://vitasdk.org) for the Vita. The player uses only what each system provides: Cocoa and Core Audio on macOS, the Win32 API on Windows, X11 and ALSA on Linux (Debian and Ubuntu: `libx11-dev libasound2-dev`), and the NDK (NativeActivity, AAudio) on Android, which builds with the Android SDK and NDK and no Gradle.
 
 ```
 cmake -S . -B build/vita && cmake --build build/vita   # build/vita/umdplayer-v<version>.vpk
@@ -62,6 +64,8 @@ make app ARCHS="arm64 x86_64"                          # the Mac app, universal:
 make run ARGS=umd                                      # run the player for this machine on a folder or disc
 make run-windows ARGS=umd/movie.iso                    # run the Windows player under Wine
 make run-linux ARGS=umd/movie.iso                      # Linux: native, or in Docker on macOS (see the Makefile)
+make apk                                               # Android: build/android/umdplayer-v<version>-android.apk
+make run-android                                       # install the APK on the device adb sees and start it
 make -C tools                                          # host tools in build/host/
 ./build/host/umdinfo umd/movie.iso                     # titles, chapters, streams of a disc
 ./build/host/menutest -d umd/movie.iso 60              # run a disc's menus with a simulated player
@@ -75,17 +79,18 @@ make -C tools                                          # host tools in build/hos
 ./build/host/ac3dectest audio.ac3 -c ref.f32           #   (also dtsdectest; spudump for DVD subtitles)
 ```
 
-GitHub Actions builds the host tools, the desktop players and the VPK on every push, and runs the checks that need no disc. A `v*` tag publishes a release with the VPK and the macOS, Linux and Windows packages, and sends the VPK to [VitaDB](https://vitadb.rinnegatamante.eu), using the `VITA_SECRET` repository secret. Without Actions, `tools/release.sh` builds the same four packages on a Mac and publishes the release with `gh`.
+GitHub Actions builds the host tools, the desktop players and the VPK on every push, and runs the checks that need no disc. A `v*` tag publishes a release with the VPK, the macOS, Linux and Windows packages and the Android APK, and sends the VPK to [VitaDB](https://vitadb.rinnegatamante.eu), using the `VITA_SECRET` repository secret. Without Actions, `tools/release.sh` builds the same five packages on a Mac and publishes the release with `gh`.
 
-## Desktop platforms
+## Computer and Android platforms
 
 | Platform | Code | Video | Audio | Input |
 |---|---|---|---|---|
 | Windows | `src/platform/windows/` | software decoder, GDI | waveOut | keyboard, XInput gamepads, mouse and touch |
 | Linux | `src/platform/linux/` | software decoder, X11 | ALSA | keyboard, evdev gamepads, mouse and touch |
 | macOS | `src/platform/macos/` | software decoder, Core Animation | Audio Queue | keyboard, mouse |
+| Android | `src/platform/android/` | software decoder, NativeActivity window | AAudio | touch, gamepads, keyboard, mouse |
 
-Windows and Linux share `src/platform/soft/` (decoded frames and the compositor that draws video, subtitles and UI into the window), and Linux and macOS share `src/platform/posix/`. VideoToolbox cannot decode the field pictures that half of the discs use, so every desktop platform decodes H.264 with `src/core/h264dec.c`. See [the decoder notes](docs/h264-decoder.md).
+Windows, Linux and Android share `src/platform/soft/` (decoded frames and the compositor that draws video, subtitles and UI into the window), and Linux, macOS and Android share `src/platform/posix/`. VideoToolbox cannot decode the field pictures that half of the discs use, so every desktop platform decodes H.264 with `src/core/h264dec.c`. See [the decoder notes](docs/h264-decoder.md).
 
 For testing without a screen or a keyboard: `UMD_SNAPSHOT=frame.ppm` makes the Windows and Linux players save the picture they show 10 seconds in, and on Windows `UMD_TEST_KEYS="4000:space,12000:escape"` presses keys at those times (milliseconds).
 
@@ -93,6 +98,7 @@ For testing without a screen or a keyboard: `UMD_SNAPSHOT=frame.ppm` makes the W
 
 - [Manual](docs/manual.md): installing, adding movies, all controls, with screenshots
 - [UMD Player on computers](docs/desktop.md): Windows, Linux, Steam Deck and macOS
+- [UMD Player on Android](docs/android.md)
 - [Changelog](CHANGELOG.md)
 - [DVD playback](docs/plan/dvd-playback.md): how DVD support was built and measured, and what it does not do yet
 - [UMD Video format reference](docs/formats/umd-video.md) and [compressed images](docs/formats/compressed-iso.md)

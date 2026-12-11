@@ -1,4 +1,4 @@
-/* macOS and Linux: files, threads, time, and the app's data folder. */
+/* macOS, Linux and Android: files, threads, time, and the app's data folder. */
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #else
@@ -16,6 +16,10 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#include "../android/android.h"
+#endif
 
 static int read_bytes(void *user, uint64_t off, uint32_t len, void *dst)
 {
@@ -157,9 +161,13 @@ void plat_log(const char *fmt, ...)
             file = fopen(path, "w");
     }
     va_start(ap, fmt);
+#ifdef __ANDROID__
+    __android_log_vprint(ANDROID_LOG_INFO, "umdplayer", fmt, ap);   /* adb logcat -s umdplayer */
+#else
     vprintf(fmt, ap);
-    va_end(ap);
     fflush(stdout);
+#endif
+    va_end(ap);
     if (file && log_file_on) {
         va_start(ap, fmt);
         vfprintf(file, fmt, ap);
@@ -179,10 +187,18 @@ void plat_set_power(int mode)
     (void)mode;
 }
 
-/* The first two letters of UMD_LANG or LANG ("fr_FR.UTF-8"), else English. */
+/* The first two letters of UMD_LANG or LANG ("fr_FR.UTF-8"), else English. On Android, the
+   system's language. */
 void plat_language(char out[3])
 {
     const char *l = getenv("UMD_LANG");
+#ifdef __ANDROID__
+    char sys[3];
+    if (!l || !*l) {
+        android_language(sys);
+        l = sys;
+    }
+#endif
 
     if (!l || !*l)
         l = getenv("LANG");
@@ -196,7 +212,7 @@ void plat_language(char out[3])
     out[2] = 0;
 }
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 /* The first battery in /sys/class/power_supply (BAT0, BAT1 on the Steam Deck). */
 static void linux_battery(plat_status *s)
 {
@@ -233,7 +249,9 @@ void plat_get_status(plat_status *s)
     s->minute = tm.tm_min;
     s->battery = -1;
     s->charging = 0;
-#ifdef __linux__
+#ifdef __ANDROID__
+    android_battery(&s->battery, &s->charging);
+#elif defined(__linux__)
     linux_battery(s);
 #endif
 }
@@ -261,11 +279,19 @@ int plat_list_dir(const char *dir, plat_dir_fn fn, void *user)
     return 0;
 }
 
-/* macOS: ~/.umdplayer. Linux: $XDG_DATA_HOME/umdplayer, by default ~/.local/share/umdplayer. */
+/* macOS: ~/.umdplayer. Linux: $XDG_DATA_HOME/umdplayer, by default ~/.local/share/umdplayer.
+   Android: the app's own internal folder (/data/data/<package>/files). */
 static int data_path(char *path, size_t size, const char *name)
 {
     const char *home = getenv("HOME");
-#ifdef __linux__
+#ifdef __ANDROID__
+    const char *dir = android_data_dir();
+    (void)home;
+    if (!dir || !*dir)
+        return -1;
+    mkdir(dir, 0755);
+    snprintf(path, size, "%s/%s", dir, name);
+#elif defined(__linux__)
     const char *xdg = getenv("XDG_DATA_HOME");
     if (xdg && *xdg) {
         snprintf(path, size, "%s/umdplayer", xdg);
