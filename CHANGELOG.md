@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 (2026-12-12)
 
 - Android: UMD Player runs on Android 8.0 and later (ARM 64-bit and x86-64), from an APK. It plays the same disc images as the other versions, with touch, gamepad, keyboard and mouse controls, and reads the `UMD` folder on the internal storage and on SD cards and USB drives. See [UMD Player on Android](docs/android.md). `make apk` builds it with the Android SDK and NDK, without Gradle.
 - With no movies, a tap anywhere on the library's screen looks again, as ✕ does.
