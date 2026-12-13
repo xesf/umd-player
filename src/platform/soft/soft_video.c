@@ -49,7 +49,7 @@ static plat_frame *make_frame(const h264dec_frame *f)
             free(fr);
             return NULL;
         }
-        yuv420_to_bgra(f->plane, f->stride, f->width, f->height, fr->bgra, fr->stride);
+        soft_from_yuv(f->plane, f->stride, f->width, f->height, fr->bgra, fr->stride);
     }
     return fr;
 }
@@ -126,9 +126,13 @@ static void worker(void *user)
                 pts[n++] = f.pts;
         }
         plat_mutex_lock(v->lock);
-        for (int i = 0; i < n && v->out_count < MAX_OUT; i++, v->out_count++) {
+        for (int i = 0; i < n; i++) {
+            if (v->out_count == MAX_OUT) {
+                plat_frame_release(fr[i]);       /* no room: dropped, as take_frames leaves them */
+                continue;
+            }
             v->out[v->out_count] = fr[i];
-            v->pts[v->out_count] = pts[i];
+            v->pts[v->out_count++] = pts[i];
         }
         v->busy = 0;
         plat_cond_broadcast(v->cond);
@@ -168,6 +172,16 @@ int plat_video_submit(plat_video *v, const uint8_t *au, uint32_t size, uint64_t 
         v->lock = plat_mutex_create();
         v->cond = plat_cond_create();
         v->thread = v->lock && v->cond ? plat_thread_start(worker, v, "decoder") : NULL;
+        if (!v->thread) {
+            /* decode here, as without a thread, from now on */
+            if (v->lock)
+                plat_mutex_destroy(v->lock);
+            if (v->cond)
+                plat_cond_destroy(v->cond);
+            v->lock = NULL;
+            v->cond = NULL;
+            v->quit = 1;
+        }
     }
     if (!v->thread)
         return plat_video_decode(v, au, size, pts, flags);
@@ -306,7 +320,7 @@ plat_frame *plat_frame_from_yuv(const uint8_t *const plane[3], const int stride[
         free(fr);
         return NULL;
     }
-    yuv420_to_bgra(plane, stride, width, height, fr->bgra, fr->stride);
+    soft_from_yuv(plane, stride, width, height, fr->bgra, fr->stride);
     return fr;
 }
 

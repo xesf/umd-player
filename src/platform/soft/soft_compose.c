@@ -161,16 +161,16 @@ static void draw_rgba(uint8_t *out, int w, int h, int stride, const uint8_t *rgb
             if (!a)
                 continue;
             if (a == 255) {
-                o[0] = p[2];
+                o[SOFT_B] = p[2];
                 o[1] = p[1];
-                o[2] = p[0];
+                o[SOFT_R] = p[0];
             } else {
                 /* (src * a + dst * (255 - a)) / 255, with the division as a multiply and shift */
-                int t0 = p[2] * a + o[0] * (255 - a) + 128, t1 = p[1] * a + o[1] * (255 - a) + 128;
-                int t2 = p[0] * a + o[2] * (255 - a) + 128;
-                o[0] = (uint8_t)((t0 + (t0 >> 8)) >> 8);
-                o[1] = (uint8_t)((t1 + (t1 >> 8)) >> 8);
-                o[2] = (uint8_t)((t2 + (t2 >> 8)) >> 8);
+                int tb = p[2] * a + o[SOFT_B] * (255 - a) + 128, tg = p[1] * a + o[1] * (255 - a) + 128;
+                int tr = p[0] * a + o[SOFT_R] * (255 - a) + 128;
+                o[SOFT_B] = (uint8_t)((tb + (tb >> 8)) >> 8);
+                o[1] = (uint8_t)((tg + (tg >> 8)) >> 8);
+                o[SOFT_R] = (uint8_t)((tr + (tr >> 8)) >> 8);
             }
             o[3] = 255;
         }
@@ -274,7 +274,7 @@ void soft_compose(uint8_t *out, int w, int h, int stride, plat_frame *frame, con
                     for (int y = 0; y < h; y++)
                         for (int x = 0; x < w; x++) {
                             const uint8_t *p = out + y * stride + x * 4;
-                            uint8_t rgb[3] = {p[2], p[1], p[0]};
+                            uint8_t rgb[3] = {p[SOFT_R], p[1], p[SOFT_B]};
                             fwrite(rgb, 1, 3, f);
                         }
                     fclose(f);

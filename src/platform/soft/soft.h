@@ -4,11 +4,22 @@
 /* Shared by the Windows and Linux platforms: decoded frames as BGRA images in memory
    (soft_video.c), and a compositor that draws a frame with the subtitle overlay and the UI
    into a window-sized BGRA buffer (soft_compose.c). The window code then copies that buffer
-   to the screen. */
+   to the screen. With SOFT_RGBA (Android, whose windows take RGBA) frames and the buffer are
+   RGBA instead, so nothing has to swap red and blue for every picture; bgra keeps its name. */
 
 #include <stdint.h>
 
 #include "../platform.h"
+
+#ifdef SOFT_RGBA
+#define SOFT_R 0                   /* where red and blue are in a pixel of the buffer */
+#define SOFT_B 2
+#define soft_from_yuv yuv420_to_rgba
+#else
+#define SOFT_R 2
+#define SOFT_B 0
+#define soft_from_yuv yuv420_to_bgra
+#endif
 
 struct plat_frame {
     uint8_t *bgra;

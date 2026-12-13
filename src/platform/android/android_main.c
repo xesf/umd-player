@@ -284,15 +284,8 @@ void plat_present(plat_frame *frame, const plat_present_info *info)
             memset(row + (size_t)(box_x + box_w) * 4, 0, (size_t)(b.width - box_x - box_w) * 4);
         }
     }
+    /* RGBA, as the window takes it (SOFT_RGBA) */
     soft_compose(bits + (size_t)box_y * stride + (size_t)box_x * 4, box_w, box_h, (int)stride, frame, info);
-    /* the compositor writes BGRA, the window takes RGBA */
-    for (int y = box_y; y < box_y + box_h; y++) {
-        uint32_t *p = (uint32_t *)(bits + y * stride) + box_x;
-        for (int x = 0; x < box_w; x++) {
-            uint32_t v = p[x];
-            p[x] = (v & 0xFF00FF00u) | ((v >> 16) & 0xFFu) | ((v & 0xFFu) << 16);
-        }
-    }
     ANativeWindow_unlockAndPost(window);
 }
 
