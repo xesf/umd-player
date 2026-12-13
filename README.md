@@ -50,7 +50,7 @@ On Android 8.0 and later, see [UMD Player on Android](docs/android.md): install 
 | Start | | Pause or play | |
 | Select | Show or hide the disc's name and resume point | Time bar (with disc menus: back to the library) | |
 
-On the touch screen, a tap shows or hides the time bar; slide along it and lift your finger to jump there.
+On the touch screen, a tap shows or hides the time bar; slide along it and lift your finger to jump there. On Android the bar also has an Options button, and a double tap goes 10 seconds back or forward; see [UMD Player on Android](docs/android.md).
 
 ## Build
 

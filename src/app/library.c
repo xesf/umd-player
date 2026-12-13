@@ -1406,18 +1406,16 @@ static void settings_input(library *l, uint32_t pressed)
         l->ui_dirty = 1;
 }
 
-static void draw_settings(library *l)
+static void settings_view(const library *l, osd_view *vp)
 {
     const app_settings *s = settings_get();
     osd_view v;
     char sys[3];
 
-    if (!l->settings_open)
-        return;
     memset(&v, 0, sizeof(v));
     v.menu_open = 1;
     v.row_count = SET_ROWS;
-    v.compact = 1;
+    v.compact = !plat_touch_ui();     /* a finger needs the taller rows */
     v.menu_row = l->settings_row;
     plat_language(sys);
     snprintf(v.header, sizeof(v.header), "SETTINGS");
@@ -1450,6 +1448,16 @@ static void draw_settings(library *l)
     v.rows[SET_RELOAD].icon = ICON_PLAY;
     snprintf(v.rows[SET_RELOAD].label, sizeof(v.rows[0].label), "Reload movies");
     snprintf(v.rows[SET_RELOAD].value, sizeof(v.rows[0].value), "%s", "Go");
+    *vp = v;
+}
+
+static void draw_settings(library *l)
+{
+    osd_view v;
+
+    if (!l->settings_open)
+        return;
+    settings_view(l, &v);
     osd_draw_menu(&v, &l->ui);
 }
 
@@ -1458,6 +1466,14 @@ static void draw_app_name(canvas *c, int y)
 {
     canvas_text(c, 20, y, 2, RGBA(255, 255, 255, 220), "UMD Player");
     canvas_text(c, 20, y + 22, 1, TEXT_DIM, "by xesf - v" UMDPLAYER_VERSION);
+}
+
+/* The Settings hint's box, for a tap: at the bottom right, with room around it for a finger. */
+static int settings_hint_hit(int x, int y)
+{
+    int w = osd_button_width(ICON_BUTTON_TRIANGLE, 1) + 6 + canvas_text_width("Settings", 1);
+
+    return x >= UI_W - 20 - w - 24 && y >= UI_H - 80;
 }
 
 /* At the bottom right: the buttons that open the settings and the manual. */
@@ -2298,10 +2314,28 @@ static uint32_t touch_buttons(library *l)
     if (!l->touch_down)
         return 0;
     l->touch_down = 0;
-    if (l->touch_moved || l->settings_open)
+    if (l->touch_moved)
         return 0;
     x = l->touch_x0;
     y = l->touch_y0;
+    if (l->settings_open) {
+        /* A tap on a row chooses it, on its value changes it, and outside the panel closes it. */
+        osd_view v;
+        int dir, hit;
+
+        settings_view(l, &v);
+        hit = osd_menu_hit(&v, UI_W, UI_H, x, y, &dir);
+        if (hit >= 0) {
+            l->settings_row = hit;
+            l->ui_dirty = 1;
+            if (hit == SET_RELOAD)
+                return PLAT_BTN_CROSS;
+            return dir > 0 ? PLAT_BTN_RIGHT : dir < 0 ? PLAT_BTN_LEFT : 0;
+        }
+        return hit == OSD_HIT_PANEL ? 0 : PLAT_BTN_CIRCLE;
+    }
+    if (settings_hint_hit(x, y))
+        return PLAT_BTN_TRIANGLE;
     if (x >= BIG_X && x < BIG_X + 2 * ICON_W && y >= BIG_Y && y < BIG_Y + 2 * ICON_H)
         return PLAT_BTN_CROSS;
     if (x < SMALL_X - 16 || x >= SMALL_X + ICON_W + 16)

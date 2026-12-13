@@ -146,6 +146,11 @@ int plat_stick_y(void)
     return 0;
 }
 
+int plat_touch_ui(void)
+{
+    return 0;
+}
+
 int plat_touch(int *x, int *y)
 {
     if (!touch_down)

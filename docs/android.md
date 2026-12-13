@@ -28,7 +28,10 @@ To grant the access later, open Settings > Apps > Special app access > All files
 
 ## Controls
 
-The touch screen works as on the Vita: tap and swipe in the library and in disc menus, and tap the time bar during a movie. With no movies, tap anywhere to look again.
+The touch screen works as on the Vita: tap and swipe in the library and in disc menus. With no movies, tap anywhere to look again.
+
+- **Library:** tap the Settings label at the bottom right to open the settings. In the panel, tap a row to choose it, tap the right part of a row (its value) to change it, and tap outside the panel to close it. Tap Reload movies to list the folders again.
+- **During a movie:** tap the screen to show the time bar and the Options button. Tap the pause icon on the bar to pause or play, and slide along the bar to jump to a place. Double-tap the left or right third of the screen to go 10 seconds back or forward, and double-tap the middle to pause or play. Tap Options for the audio, subtitles, screen and chapter list, and use the same taps as in the library settings.
 
 | Vita | Android | Gamepad | Keyboard |
 |---|---|---|---|

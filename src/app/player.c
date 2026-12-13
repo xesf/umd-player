@@ -208,6 +208,8 @@ struct player {
     int touch_off;                   /* player_set_touch(0): the disc's menus have the screen */
     int touch_moved;                 /* it moved too far to count as a tap */
     uint64_t touch_us;
+    uint64_t tap_us;                 /* when the last tap lifted, for a double tap */
+    int tap_x;
     int64_t scrub_target;
     uint64_t bar_until;              /* the time bar shows until then after a chapter change */
     uint64_t last_save_us;
@@ -674,7 +676,13 @@ static void keep_frame(player *p, plat_frame *f, uint64_t pts)
 
 static void decode_ahead(player *p)
 {
-    while (p->frame_count < FRAMES_AHEAD) {
+    plat_frame *g;
+    uint64_t gpts;
+
+    /* pictures a decoding thread finished since the last frame */
+    while (plat_video_frame(p->video, &g, &gpts))
+        keep_frame(p, g, gpts);
+    while (p->frame_count + plat_video_pending(p->video) < FRAMES_AHEAD) {
         vq_entry e;
         plat_frame *f;
         uint64_t pts;
@@ -706,7 +714,7 @@ static void decode_ahead(player *p)
 
         if (e.state == AU_READY || e.ref) {
             uint64_t t = plat_time_us();
-            plat_video_decode(p->video, p->vq_data + e.off, e.size, e.state == AU_READY ? e.pts : PLAT_PTS_HIDDEN,
+            plat_video_submit(p->video, p->vq_data + e.off, e.size, e.state == AU_READY ? e.pts : PLAT_PTS_HIDDEN,
                               e.field ? PLAT_AU_FIELD : 0);
             t = plat_time_us() - t;
             if (t > p->tm.worst_decode_us)
@@ -1191,6 +1199,7 @@ static void build_osd(player *p, osd_view *v)
         v->show_status = 1;
     }
     v->show_bar = p->menu_open || plat_time_us() < p->bar_until;
+    v->show_options = plat_touch_ui() && !p->menu_open && !p->touch_off && !p->intro && plat_time_us() < p->bar_until;
     if (p->menu_open) {
         snprintf(v->header, sizeof(v->header), "SETTINGS");   /* as in the library; the time bar names the disc */
 
@@ -1388,6 +1397,13 @@ static void probe_borders(player *p)
     if (p->have_active)
         plat_log("picture area %dx%d at %d,%d from %d of %d probes in %u ms\n", p->active.w, p->active.h, p->active.x,
                  p->active.y, found, PROBES, (unsigned)((plat_time_us() - t0) / 1000));
+}
+
+static void open_menu(player *p)
+{
+    p->menu_open = 1;
+    p->menu_row = ROW_AUDIO;
+    p->menu_chapter = current_chapter(p);
 }
 
 /* Buttons while the options panel is open. */
@@ -1688,9 +1704,7 @@ static void play_input(player *p, uint32_t pressed)
         return;
     }
     if (pressed & PLAT_BTN_TRIANGLE) {
-        p->menu_open = 1;
-        p->menu_row = ROW_AUDIO;
-        p->menu_chapter = current_chapter(p);
+        open_menu(p);
         return;
     }
     if (pressed & (PLAT_BTN_RIGHT | PLAT_BTN_LEFT)) {
@@ -1750,22 +1764,47 @@ static void scrub(player *p)
     p->bar_until = p->toast_until;
 }
 
-/* The touch screen. A tap shows the time bar, or hides it (and the options panel). While the
-   bar shows, a finger on it picks a position; the player seeks there when the finger lifts. */
+/* The touch screen:
+   - a tap shows the time bar, or hides it; the Options button shows with it;
+   - while the bar shows, a finger on its track picks a position, and the player seeks there
+     when the finger lifts; a tap on the pause icon pauses or plays;
+   - a double tap on the left or right third of the screen goes 10 s back or forward, and in the
+     middle it pauses or plays;
+   - in the options panel, a tap on a row chooses it, a tap on its value changes it (left half
+     back, right half forward), and a tap outside the panel closes it. */
+static void touch_menu(player *p, int x, int y)
+{
+    osd_view v;
+    int dir, hit;
+
+    build_osd(p, &v);
+    hit = osd_menu_hit(&v, UI_W, UI_H, x, y, &dir);
+    if (hit >= 0) {
+        p->menu_row = hit;
+        if (dir)
+            menu_input(p, dir > 0 ? PLAT_BTN_RIGHT : PLAT_BTN_LEFT);
+    } else if (hit == OSD_HIT_CROSS) {
+        menu_input(p, PLAT_BTN_CROSS);
+    } else if (hit != OSD_HIT_PANEL) {
+        p->menu_open = 0;
+    }
+}
+
 static void touch_input(player *p)
 {
-    int x, y, down = plat_touch(&x, &y), top, x0, x1;
+    int x, y, down = plat_touch(&x, &y), top, x0, x1, track;
     uint64_t t = plat_time_us(), len = p->title->end_pts - p->title->start_pts;
     int bar_visible = p->menu_open || t < p->bar_until;
 
     osd_bar_area(UI_W, UI_H, &top, &x0, &x1);
+    track = top + 42;                     /* below the pause icon and the title: the time track */
     if (down && !p->touch_down) {
         p->touch_down = 1;
         p->touch_x = x;
         p->touch_y = y;
         p->touch_us = t;
         p->touch_moved = 0;
-        p->touch_drag = bar_visible && !p->menu_open && y >= top - 24;
+        p->touch_drag = bar_visible && !p->menu_open && y >= track;
     }
     if (down && abs(p->touch_x - x) + abs(p->touch_y - y) > 30)
         p->touch_moved = 1;
@@ -1777,6 +1816,8 @@ static void touch_input(player *p)
         p->bar_until = t + TOAST_US;
     }
     if (!down && p->touch_down) {
+        int tx = p->touch_x, ty = p->touch_y;
+
         p->touch_down = 0;
         if (p->touch_drag) {
             seek_to(p, p->scrub_target, "touch");
@@ -1784,10 +1825,28 @@ static void touch_input(player *p)
             p->touch_drag = 0;
             p->bar_until = t + TOAST_US;
         } else if (!p->touch_moved && t - p->touch_us < 600000) {
-            if (p->menu_open)
-                p->menu_open = 0;
-            else
+            if (p->menu_open) {
+                touch_menu(p, tx, ty);
+            } else if (bar_visible && plat_touch_ui() && osd_options_hit(UI_W, tx, ty)) {
+                open_menu(p);
+            } else if (bar_visible && ty >= top && tx < 132) {
+                toggle_pause(p);                  /* the pause icon, a wide target */
+                p->bar_until = t + TOAST_US;
+            } else if (p->tap_us && t - p->tap_us < 350000) {
+                p->tap_us = 0;                    /* the second tap of a double tap */
+                if (tx < UI_W / 3 || tx >= UI_W - UI_W / 3) {
+                    int dir = tx < UI_W / 2 ? -1 : 1;
+                    seek_to(p, (int64_t)now_or_shown(p) + dir * SEEK_STEP, dir > 0 ? "forward" : "back");
+                    toast(p, dir > 0 ? ICON_FORWARD : ICON_BACK, dir > 0 ? "+10 s" : "-10 s");
+                    p->bar_until = p->toast_until;
+                } else {
+                    toggle_pause(p);
+                    p->bar_until = t + TOAST_US;
+                }
+            } else {
                 p->bar_until = bar_visible ? 0 : t + 2 * TOAST_US;
+                p->tap_us = t;
+            }
         }
     }
 }

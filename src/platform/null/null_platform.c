@@ -345,6 +345,9 @@ int plat_stick_y(void) { return null_stick_y; }
 /* Tests see the key hints with UMD_KEY_HINTS set. */
 int plat_keyboard_ui(void) { return getenv("UMD_KEY_HINTS") != NULL; }
 
+/* Tests see the touch screen's bigger rows and buttons with UMD_TOUCH_UI set. */
+int plat_touch_ui(void) { return getenv("UMD_TOUCH_UI") != NULL; }
+
 int null_touch_down, null_touch_x, null_touch_y;
 int plat_touch(int *x, int *y)
 {

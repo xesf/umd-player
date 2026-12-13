@@ -13,6 +13,7 @@
 #include "../../app/library.h"
 #include "android.h"
 
+#include <android/choreographer.h>
 #include <android/configuration.h>
 #include <android/input.h>
 #include <android/keycodes.h>
@@ -77,6 +78,7 @@ uint32_t plat_buttons(void)
 }
 
 int plat_keyboard_ui(void) { return keys_last; }
+int plat_touch_ui(void) { return 1; }
 
 int plat_stick_y(void)
 {
@@ -599,17 +601,48 @@ static void library_dirs(char *dirs, int allowed)
     }
 }
 
+/* A frame a screen refresh: the loop waits for the display's vsync, so pictures change on its
+   beats (24 and 30 frames a second on 60 Hz are every 2.5 and 2 beats) and not on a timer that
+   drifts against them. */
+static int vsync_hit;
+
+static void on_vsync(long frame_time_ns, void *data)
+{
+    (void)frame_time_ns;
+    (void)data;
+    vsync_hit = 1;
+}
+
+static void wait_vsync(AChoreographer *chor, uint64_t start)
+{
+    uint64_t deadline = start + 16667;
+
+    if (chor) {
+        vsync_hit = 0;
+        AChoreographer_postFrameCallback(chor, on_vsync, NULL);
+        /* the vsync normally comes within 17 ms; the limit is for a screen that stops */
+        while (!vsync_hit && !should_stop() && plat_time_us() - start < 100000)
+            wait_events(20);
+        return;
+    }
+    for (uint64_t now = plat_time_us(); now < deadline; now = plat_time_us())
+        wait_events((int)((deadline - now + 999) / 1000));
+}
+
 static void *app_main(void *arg)
 {
     JavaVM *vm = activity->vm;
     char dirs[2048], *args[3];
     int started = 0, allowed;
+    AChoreographer *chor;
 
     (void)arg;
     (*vm)->AttachCurrentThread(vm, &app_env, NULL);
     pthread_mutex_lock(&lock);
     looper = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
     pthread_mutex_unlock(&lock);
+    chor = AChoreographer_getInstance();
+    plat_log("frames follow the %s\n", chor ? "display's vsync" : "clock");
     /* a window to draw in, and the storage permission page closed */
     for (;;) {
         int ready;
@@ -632,7 +665,7 @@ static void *app_main(void *arg)
         goto finish;
     started = 1;
     while (!should_stop()) {
-        uint64_t start = plat_time_us(), deadline = start + 16667;
+        uint64_t start = plat_time_us();
         int paused;
         sync_state();
         process_input();
@@ -651,8 +684,7 @@ static void *app_main(void *arg)
         if (!app_frame())
             goto finish;
         check_awake();
-        for (uint64_t now = plat_time_us(); now < deadline; now = plat_time_us())
-            wait_events((int)((deadline - now + 999) / 1000));
+        wait_vsync(chor, start);
     }
     goto out;
 finish:

@@ -116,20 +116,66 @@ static int menu_top(int h, int ch)
 
 int osd_visible(const osd_view *v)
 {
-    return v->menu_open || v->toast[0] || v->show_bar || v->show_status;
+    return v->menu_open || v->toast[0] || v->show_bar || v->show_status || v->show_options;
 }
 
 /* A menu row's height, and its icons' scale. */
 static int row_h(const osd_view *v) { return v->compact ? ROW_H_COMPACT : ROW_H; }
 
+/* The panel's box on a cw x ch layer, and where its rows start. */
+static void menu_box(const osd_view *v, int cw, int ch, int *x, int *y, int *pw, int *h, int *rows_y)
+{
+    int sub = v->subheader[0] != 0;
+
+    *pw = v->compact ? PANEL_W_COMPACT : PANEL_W;
+    *h = PAD + LINE + (sub ? 14 : 0) + PAD + v->row_count * row_h(v) + PAD + 2 * 20 + PAD;
+    *x = cw - *pw - 24;
+    *y = menu_top(*h, ch);
+    *rows_y = *y + PAD + LINE + (sub ? 14 : 0) + PAD;
+}
+
+/* The width of the hint that osd_draw_hint draws for button, with its gap. */
+static int hint_width(icon_id button, const char *text)
+{
+    return osd_button_width(button, 1) + 6 + canvas_text_width(text, 1) + 18;
+}
+
+int osd_menu_hit(const osd_view *v, int w, int h, int tx, int ty, int *dir)
+{
+    int x, y, pw, ph, ry, rh = row_h(v), tp = v->compact ? 12 : LINE, hy, hx;
+
+    *dir = 0;
+    menu_box(v, w, h, &x, &y, &pw, &ph, &ry);
+    if (!v->menu_open || tx < x || tx >= x + pw || ty < y || ty >= y + ph)
+        return OSD_HIT_OUT;
+    if (ty >= ry && ty < ry + v->row_count * rh) {
+        int i = (ty - ry) / rh, vw = canvas_text_width_px(v->rows[i].value, tp);
+        int vx = x + pw - PAD - tp - 6 - vw;
+
+        if (tx >= vx - tp - 4)
+            *dir = tx < vx + vw / 2 ? -1 : 1;
+        return i;
+    }
+    hy = ry + v->row_count * rh + PAD;
+    if (ty < hy - 8)
+        return OSD_HIT_PANEL;
+    hx = x + PAD;
+    if (v->cross_hint[0]) {
+        hx += hint_width(ICON_BUTTON_CROSS, v->cross_hint);
+        if (tx < hx)
+            return OSD_HIT_CROSS;
+    }
+    return tx < hx + hint_width(ICON_BUTTON_CIRCLE, "Close") ? OSD_HIT_CLOSE : OSD_HIT_PANEL;
+}
+
 void osd_draw_menu(const osd_view *v, canvas *c)
 {
     int sub = v->subheader[0] != 0, rh = row_h(v), is = v->compact ? 1 : SCALE, icon = ICON_SIZE * is;
     int tp = v->compact ? 12 : LINE;  /* the rows' text height */
-    int pw = v->compact ? PANEL_W_COMPACT : PANEL_W;
-    int h = PAD + LINE + (sub ? 14 : 0) + PAD + v->row_count * rh + PAD + 2 * 20 + PAD;
-    int x = c->w - pw - 24, y = menu_top(h, c->h), hx;
+    int x, y, pw, h, hx;
     char head[64];
+
+    menu_box(v, c->w, c->h, &x, &y, &pw, &h, &hx);
 
     /* The disc name, cut to the panel width. */
     snprintf(head, sizeof(head), "%s", v->header[0] ? v->header : "OPTIONS");
@@ -142,7 +188,7 @@ void osd_draw_menu(const osd_view *v, canvas *c)
         canvas_text_fit(line, sizeof(line), v->subheader, 1, pw - 2 * PAD);
         canvas_text(c, x + PAD, y + PAD + LINE + 4, 1, TEXT_DIM, line);
     }
-    y += PAD + LINE + (sub ? 14 : 0) + PAD;
+    y = hx;
     for (int i = 0; i < v->row_count; i++, y += rh) {
         const osd_row *r = &v->rows[i];
         int ty = y + (rh - 4 - tp) / 2, vw = canvas_text_width_px(r->value, tp);
@@ -161,7 +207,8 @@ void osd_draw_menu(const osd_view *v, canvas *c)
     if (v->cross_hint[0])
         hx += osd_draw_hint(c, hx, y + PAD, ICON_BUTTON_CROSS, v->cross_hint);
     osd_draw_hint(c, hx, y + PAD, ICON_BUTTON_CIRCLE, "Close");
-    canvas_text(c, x + PAD, y + PAD + 24, 1, TEXT_DIM, "Up/Down: choose     Left/Right: change");
+    canvas_text(c, x + PAD, y + PAD + 24, 1, TEXT_DIM,
+                plat_touch_ui() ? "Tap a row: choose; tap its value: change" : "Up/Down: choose     Left/Right: change");
 }
 
 void osd_bar_area(int w, int h, int *top, int *x0, int *x1)
@@ -189,8 +236,22 @@ static void draw_bar(const osd_view *v, canvas *c)
     canvas_rect(c, 32, y + PAD + ICON + 10, bar_fill(v, bw), 8, BAR_FG);
 }
 
+#define OPTIONS_TEXT "Options"
+static int options_w(void) { return canvas_text_width(OPTIONS_TEXT, SCALE) + 2 * PAD; }
+
+int osd_options_hit(int w, int x, int y)
+{
+    return x >= w - 24 - options_w() - 24 && y < 24 + LINE + 24 + 24;
+}
+
 static void draw_top(const osd_view *v, canvas *c)
 {
+    if (v->show_options) {
+        int bw = options_w();
+        canvas_round_rect(c, c->w - 24 - bw, 24, bw, LINE + 24, 6, BG);
+        canvas_round_ring(c, c->w - 24 - bw, 24, bw, LINE + 24, 6, 1, TEXT_DIM);
+        canvas_text(c, c->w - 24 - bw + PAD, 24 + 12, SCALE, TEXT, OPTIONS_TEXT);
+    }
     if (v->toast[0]) {
         int w = (v->toast_icon != ICON_NONE ? ICON + 12 : 0) + canvas_text_width(v->toast, SCALE) + 2 * PAD;
         canvas_rect(c, 24, 24, w, ICON + 16, BG);
@@ -224,11 +285,12 @@ static int band_rows(const osd_view *v, int b, int ch, int *y0, int *y1)
     case BAND_TOP:
         *y0 = 24;
         *y1 = 24 + (ICON + 16 > LINE + 24 ? ICON + 16 : LINE + 24) + 2;
-        return v->toast[0] || v->show_status;
+        return v->toast[0] || v->show_status || v->show_options;
     case BAND_MENU: {
-        int h = PAD + LINE + (v->subheader[0] ? 14 : 0) + PAD + v->row_count * row_h(v) + PAD + 2 * 20 + PAD;
-        *y0 = menu_top(h, ch);
-        *y1 = *y0 + h;
+        int x, y, pw, h, ry;
+        menu_box(v, 0, ch, &x, &y, &pw, &h, &ry);
+        *y0 = y;
+        *y1 = y + h;
         return v->menu_open;
     }
     default:
@@ -243,7 +305,7 @@ static int band_same(const osd_view *a, const osd_view *b, int band, int cw)
     switch (band) {
     case BAND_TOP:
         if (strcmp(a->toast, b->toast) != 0 || (a->toast[0] && a->toast_icon != b->toast_icon) ||
-            a->show_status != b->show_status)
+            a->show_status != b->show_status || a->show_options != b->show_options)
             return 0;
         return !a->show_status ||
                (strcmp(a->clock, b->clock) == 0 && a->battery == b->battery && a->charging == b->charging);

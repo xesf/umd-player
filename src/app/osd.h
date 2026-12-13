@@ -26,6 +26,7 @@ typedef struct osd_view {
     icon_id toast_icon;
     char toast[64];           /* short message, top left; empty for none */
     int show_status;          /* clock and battery, top right */
+    int show_options;         /* the Options button, top right: for a touch screen */
     char clock[24];
     int battery, charging;    /* battery percent, or -1 when there is none */
     int show_bar;             /* time bar at the bottom */
@@ -37,6 +38,15 @@ typedef struct osd_view {
 
 /* Draws only the options panel (no clear), for screens that draw their own background. */
 void osd_draw_menu(const osd_view *v, canvas *c);
+
+/* Where a touch at (x, y) on a w x h layer lands in the open options panel v: the row it is on
+   (0 up), OSD_HIT_CROSS or OSD_HIT_CLOSE on the hints under the rows, OSD_HIT_PANEL on the rest
+   of the panel, OSD_HIT_OUT outside it. For a row, *dir is 0 on its label, -1 on the left half of
+   its value and 1 on the right half: a tap there changes the value. */
+enum { OSD_HIT_OUT = -1, OSD_HIT_PANEL = -2, OSD_HIT_CROSS = -3, OSD_HIT_CLOSE = -4 };
+int osd_menu_hit(const osd_view *v, int w, int h, int x, int y, int *dir);
+/* 1 when a touch at (x, y) is on the Options button that show_options draws. */
+int osd_options_hit(int w, int x, int y);
 
 /* Returns 1 if anything is visible. */
 int osd_visible(const osd_view *v);

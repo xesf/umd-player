@@ -85,6 +85,17 @@ plat_video *plat_video_open(const plat_video_config *cfg);
 /* Returns 0 on success, negative on a decode error (the app skips that access unit).
    Field pairs arrive as two calls; the frame carries the earlier of the two pts values. */
 int  plat_video_decode(plat_video *v, const uint8_t *au, uint32_t size, uint64_t pts, unsigned flags);
+/* Like plat_video_decode, but where the platform decodes on its own thread (PLAT_VIDEO_ASYNC,
+   Android) the access unit is queued and the call returns at once, so the frame loop does not
+   spend its time on pictures. plat_video_pending says how many queued units have not come out
+   yet, each of them a picture that is on its way. */
+#ifdef PLAT_VIDEO_ASYNC
+int plat_video_submit(plat_video *v, const uint8_t *au, uint32_t size, uint64_t pts, unsigned flags);
+int plat_video_pending(plat_video *v);
+#else
+#define plat_video_submit(v, au, size, pts, flags) plat_video_decode(v, au, size, pts, flags)
+#define plat_video_pending(v) ((void)(v), 0)
+#endif
 /* Returns 1 and a frame when one is ready, 0 otherwise. The app owns the frame until it
    calls plat_frame_release. */
 int  plat_video_frame(plat_video *v, plat_frame **frame, uint64_t *pts);
@@ -214,6 +225,9 @@ int plat_stick_y(void);
 /* The front touch screen: 1 while a finger is on it, with its position in 960x544 screen
    pixels. 0 on platforms without one. */
 int plat_touch(int *x, int *y);
+/* 1 when the touch screen is the main way to use the app (a phone or a tablet): the screens
+   then draw bigger rows and buttons to tap. 0 where buttons or a keyboard do it. */
+int plat_touch_ui(void);
 /* Mouse wheel steps since the last call: positive toward the user (down the list), negative
    away. 0 on platforms without a mouse. */
 int plat_scroll(void);

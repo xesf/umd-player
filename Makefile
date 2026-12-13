@@ -89,8 +89,8 @@ else ifeq ($(PLATFORM),android)
   NDK_TRIPLE_armeabi-v7a = armv7a-linux-androideabi
   CC = $(ANDROID_NDK)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin/$(NDK_TRIPLE_$(ANDROID_ABI))$(ANDROID_API)-clang
   BUILD = build/android/$(ANDROID_ABI)
-  CFLAGS += -fPIC
-  PLAT_CFLAGS += -fPIC
+  CFLAGS += -fPIC -DPLAT_VIDEO_ASYNC
+  PLAT_CFLAGS += -fPIC -DPLAT_VIDEO_ASYNC
   AT3P_CFLAGS += -Wno-overflow
   PLAT = src/platform/posix/posix_sys.c src/platform/android/android_main.c src/platform/android/android_audio.c $(SOFT)
   # 16 KB pages: Android 15 devices may use them
