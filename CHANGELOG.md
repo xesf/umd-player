@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Screen sync, a new row in the options panel during a movie: with Display (the default) the screen's refreshes pace the movie, so its pictures change on a steady beat, and the sound is stretched by the small difference between the screen's rate and the disc's (0.35% on a 60.17 Hz handheld screen). Before, a picture stayed on screen one refresh longer every few seconds. With Audio, the sound paces the movie as before. Display works on Android; the other platforms use Audio until their frame loops follow the screen's refreshes.
+- Screen sync, a new row in the options panel during a movie: with Display (the default) the screen's refreshes pace the movie, so its pictures change on a steady beat, and the sound is stretched by the small difference between the screen's rate and the disc's (0.35% on a 60.17 Hz handheld screen). Before, a picture stayed on screen one refresh longer every few seconds. With Audio, the sound paces the movie as before. Display works on Android and macOS; the other platforms use Audio until their frame loops follow the screen's refreshes.
+- macOS: the frame loop runs on the display's refreshes (CVDisplayLink) instead of a 1/60 s timer that drifted against them, so 24 frames a second no longer comes out at an uneven 50 to 66 ms. On a 120 Hz screen the app runs on every second refresh.
 
 ## v1.1.1 (2026-12-13)
 

@@ -8,6 +8,8 @@
 #include "../../app/library.h"
 
 #include <mach-o/dyld.h>
+#include <stdatomic.h>
+#import <CoreVideo/CoreVideo.h>
 
 #include <sys/stat.h>
 
@@ -21,6 +23,71 @@ static CALayer *video_layer, *scan_layer, *overlay_layer, *ui_layer;
 static int scan_rows;          /* the window height in pixels scan_layer's image was made for */
 static uint32_t overlay_id, ui_id;
 static NSView *content_view;
+
+/* The frame loop runs on the screen's refreshes (CVDisplayLink): its thread hands each one to
+   the main thread, where app_frame runs. On a screen over 90 Hz every 2nd or 3rd refresh, so
+   the app runs at 60 to 80 frames a second. A refresh that comes while a frame still runs is
+   counted, not queued. Without a display link, a 1/60 s timer. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   /* CVDisplayLink, deprecated in macOS 15 but kept */
+static CVDisplayLinkRef display_link;
+static _Atomic uint64_t link_refreshes;    /* refreshes since the link started */
+static _Atomic int link_pending;           /* a frame handed to the main thread and not yet run */
+static _Atomic int link_divider = 1;
+static uint64_t frame_refreshes;           /* link_refreshes when the running frame was handed over */
+static double link_period_us;              /* one refresh, as the link measures it */
+
+static CVReturn link_refresh(CVDisplayLinkRef link, const CVTimeStamp *now, const CVTimeStamp *out, CVOptionFlags in,
+                             CVOptionFlags *flags, void *user)
+{
+    uint64_t n = atomic_fetch_add(&link_refreshes, 1) + 1;
+    (void)link; (void)now; (void)out; (void)in; (void)flags; (void)user;
+    if (n % (uint64_t)atomic_load(&link_divider) != 0 || atomic_exchange(&link_pending, 1))
+        return kCVReturnSuccess;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        frame_refreshes = n;
+        if (!app_frame())
+            [NSApp terminate:nil];
+        atomic_store(&link_pending, 0);
+    });
+    return kCVReturnSuccess;
+}
+
+/* The refresh period of the display the link follows, and the divider for it. */
+static void link_measure(void)
+{
+    double s = CVDisplayLinkGetActualOutputVideoRefreshPeriod(display_link);
+    if (s <= 0) {
+        CVTime t = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(display_link);
+        s = t.timeScale > 0 && !(t.flags & kCVTimeIsIndefinite) ? (double)t.timeValue / (double)t.timeScale : 0;
+    }
+    if (s > 0) {
+        int d = (int)lround(0.0145 / s);
+        link_period_us = s * 1e6;
+        atomic_store(&link_divider, d < 1 ? 1 : d);
+    }
+}
+
+static void link_follow_window(NSWindow *w)
+{
+    NSNumber *id_ = w.screen.deviceDescription[@"NSScreenNumber"];
+    if (display_link && id_) {
+        CVDisplayLinkSetCurrentCGDisplay(display_link, (CGDirectDisplayID)id_.unsignedIntValue);
+        link_measure();
+    }
+}
+
+int plat_display_clock(uint64_t *count, double *period_us)
+{
+    int d = atomic_load(&link_divider);
+    if (!display_link || link_period_us <= 0)
+        return 0;
+    link_measure();                /* the measured period settles over the first seconds */
+    *count = frame_refreshes / (uint64_t)d;
+    *period_us = link_period_us * d;
+    return 1;
+}
+#pragma clang diagnostic pop
 
 static uint32_t button_for_key(unsigned short code)
 {
@@ -114,6 +181,29 @@ static uint32_t button_for_key(unsigned short code)
     [self.window makeFirstResponder:content_view];
     [NSApp activateIgnoringOtherApps:YES];
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (CVDisplayLinkCreateWithActiveCGDisplays(&display_link) == kCVReturnSuccess &&
+        CVDisplayLinkSetOutputCallback(display_link, link_refresh, NULL) == kCVReturnSuccess) {
+        link_follow_window(self.window);
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeScreenNotification
+                                                          object:self.window
+                                                           queue:nil
+                                                      usingBlock:^(NSNotification *note) { link_follow_window(note.object); }];
+        if (CVDisplayLinkStart(display_link) != kCVReturnSuccess) {
+            CVDisplayLinkRelease(display_link);
+            display_link = NULL;
+        }
+    } else {
+        display_link = NULL;
+    }
+#pragma clang diagnostic pop
+    if (display_link) {
+        plat_log("frames follow the display's refreshes (%.3f Hz, app every %d)\n",
+                 link_period_us > 0 ? 1e6 / link_period_us : 0.0, atomic_load(&link_divider));
+        return;
+    }
+    plat_log("frames follow a 1/60 s timer\n");
     self.timer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *t) {
         (void)t;
         if (!app_frame())
@@ -128,7 +218,17 @@ static uint32_t button_for_key(unsigned short code)
     printf("quit: window closed\n");
     return YES;
 }
-- (void)applicationWillTerminate:(NSNotification *)n { (void)n; [self.timer invalidate]; app_shutdown(); }
+- (void)applicationWillTerminate:(NSNotification *)n
+{
+    (void)n;
+    [self.timer invalidate];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (display_link)
+        CVDisplayLinkStop(display_link);
+#pragma clang diagnostic pop
+    app_shutdown();
+}
 @end
 
 uint32_t plat_buttons(void)
@@ -149,13 +249,6 @@ int plat_stick_y(void)
 int plat_touch_ui(void)
 {
     return 0;
-}
-
-int plat_display_clock(uint64_t *count, double *period_us)
-{
-    (void)count;
-    (void)period_us;
-    return 0;                      /* the frame loop runs on a timer */
 }
 
 int plat_touch(int *x, int *y)
