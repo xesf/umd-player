@@ -132,7 +132,7 @@ Screen sync chooses what paces the movie, and is kept for every disc:
 
 | Where | What to do |
 |---|---|
-| Library | Drag up or down to move through the discs. Tap a disc above or below to select it, and the selected disc to play it. Tap a letter on the right edge to jump to it. Tap Settings or Manual at the bottom right. |
+| Library | Drag up or down to move through the discs. Tap a disc above or below to select it, and the selected disc to play it. Tap a letter on the right edge to jump to it. Tap Settings at the bottom right; on phones and tablets also Info (the disc's name and resume point, as Select), Manual, and Back inside a folder. |
 | Settings and options panel | Tap a row to choose it, tap its value (the right part of the row) to change it, and tap outside the panel to close it. |
 | During a movie | Tap to show or hide the time bar. While it shows, slide along it and lift your finger to jump there, or tap the pause icon to pause or play. |
 | Double tap during a movie | On the left or right third of the screen: back or forward 10 seconds. In the middle: pause or play. |

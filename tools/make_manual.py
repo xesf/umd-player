@@ -201,7 +201,7 @@ def main():
     p.save(out, 6)
 
     p = Page(base, 7, 'Touch screen')
-    p.rows([('Library', 'Drag to scroll. Tap a disc to select it; tap it again to play.'),
+    p.rows([('Library', 'Drag to scroll. Tap a disc to select it; tap it again to play. Phones: tap Info, Manual or Settings.'),
             ('Settings', 'Tap a row to choose it, its value to change it.'),
             ('Movie', 'Tap: time bar. Slide along it to jump. Tap its pause icon.'),
             ('Double tap', 'Sides: 10 s back or forward. Middle: pause.'),

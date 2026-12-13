@@ -1468,40 +1468,70 @@ static void draw_app_name(canvas *c, int y)
     canvas_text(c, 20, y + 22, 1, TEXT_DIM, "by xesf - v" UMDPLAYER_VERSION);
 }
 
-/* The Settings hint's box, for a tap: at the bottom right, with room around it for a finger. */
-static int settings_hint_hit(int x, int y)
-{
-    int w = osd_button_width(ICON_BUTTON_TRIANGLE, 1) + 6 + canvas_text_width("Settings", 1);
+/* The hints at the bottom right, from the right: Settings, Manual, Info (Select: the disc's
+   name and resume point), Letter, and Back inside a folder. hint_layout places them for
+   draw_hints and for taps: on a touch screen with no buttons, a tap on a hint presses its
+   button (Letter excepted: the strip on the right edge does that). */
+typedef struct hint {
+    int x, w;                        /* w: from the key to the end of the text */
+    icon_id icon;                    /* a button icon, or 0 for a key cap */
+    const char *key, *text;
+    uint32_t button;
+} hint;
 
-    return x >= UI_W - 20 - w - 24 && y >= UI_H - 80;
+static int hint_layout(hint *h, int back)
+{
+    int keys = plat_keyboard_ui(), n = 0, x = UI_W - 20;
+    const hint all[] = {
+        {0, 0, ICON_BUTTON_TRIANGLE, NULL, "Settings", PLAT_BTN_TRIANGLE},
+        {0, 0, 0, keys ? "F1" : "START", "Manual", PLAT_BTN_START},
+        {0, 0, 0, keys ? "Tab" : "SELECT", "Info", PLAT_BTN_SELECT},
+        {0, 0, 0, keys ? "Q/E" : "L/R", "Letter", 0},
+        {0, 0, ICON_BUTTON_CIRCLE, NULL, "Back", PLAT_BTN_CIRCLE},
+    };
+
+    for (int i = 0; i < 5; i++) {
+        if (i == 4 && !back)
+            break;
+        h[n] = all[i];
+        h[n].w = (h[n].key ? osd_key_width(h[n].key) : osd_button_width(h[n].icon, 1)) + 6 +
+                 canvas_text_width(h[n].text, 1);
+        x -= h[n].w;
+        h[n].x = x;
+        x -= 24;
+        n++;
+    }
+    return n;
 }
 
-/* The Manual hint's box, left of Settings, on a touch screen with no buttons to press. */
-static int manual_hint_hit(int x, int y)
+/* The button of the hint under a tap at the bottom right, or 0. Settings works with any
+   touch screen; the others only where there are no buttons (plat_touch_ui). */
+static uint32_t hint_hit(const library *l, int x, int y)
 {
-    const char *key = plat_keyboard_ui() ? "F1" : "START";
-    int w = osd_button_width(ICON_BUTTON_TRIANGLE, 1) + 6 + canvas_text_width("Settings", 1);
-    int mw = osd_key_width(key) + 6 + canvas_text_width("Manual", 1);
-    int x1 = UI_W - 20 - w - 24;
+    hint h[5];
+    int n = hint_layout(h, l->trail_n > 0);
 
-    return plat_touch_ui() && x >= x1 - mw - 12 && x < x1 && y >= UI_H - 80;
+    if (y < UI_H - 80)
+        return 0;
+    if (x >= h[0].x - 24)
+        return h[0].button;
+    for (int i = 1; i < n && plat_touch_ui(); i++)
+        if (x >= h[i].x - 12 && x < h[i].x + h[i].w + 12)
+            return h[i].button;
+    return 0;
 }
 
-/* At the bottom right: the buttons that open the settings and the manual. */
 static void draw_hints(canvas *c, int y, int back)
 {
-    const char *key = plat_keyboard_ui() ? "F1" : "START", *lr = plat_keyboard_ui() ? "Q/E" : "L/R";
-    int w = osd_button_width(ICON_BUTTON_TRIANGLE, 1) + 6 + canvas_text_width("Settings", 1);
-    int mw = osd_key_width(key) + 6 + canvas_text_width("Manual", 1);
-    int lw = osd_key_width(lr) + 6 + canvas_text_width("Letter", 1);
-    int bw = osd_button_width(ICON_BUTTON_CIRCLE, 1) + 6 + canvas_text_width("Back", 1);
-    int x = UI_W - 20 - w;
+    hint h[5];
+    int n = hint_layout(h, back);
 
-    osd_draw_hint(c, x, y - 4, ICON_BUTTON_TRIANGLE, "Settings");
-    osd_draw_key_hint(c, x - 24 - mw, y - 4, key, "Manual");
-    osd_draw_key_hint(c, x - 48 - mw - lw, y - 4, lr, "Letter");
-    if (back)   /* inside a folder: ○ goes back to the one it is in */
-        osd_draw_hint(c, x - 72 - mw - lw - bw, y - 4, ICON_BUTTON_CIRCLE, "Back");
+    for (int i = 0; i < n; i++) {
+        if (h[i].key)
+            osd_draw_key_hint(c, h[i].x, y - 4, h[i].key, h[i].text);
+        else
+            osd_draw_hint(c, h[i].x, y - 4, h[i].icon, h[i].text);
+    }
 }
 
 /* A disc without ICON0 or ICON1 (Monster Hunter Portable Rookie's Guide, which shows none on a
@@ -2345,10 +2375,12 @@ static uint32_t touch_buttons(library *l)
         }
         return hit == OSD_HIT_PANEL ? 0 : PLAT_BTN_CIRCLE;
     }
-    if (settings_hint_hit(x, y))
-        return PLAT_BTN_TRIANGLE;
-    if (manual_hint_hit(x, y))
-        return PLAT_BTN_START;
+    if (hint_hit(l, x, y))
+        return hint_hit(l, x, y);
+    /* The Select panel of a disc with a saved place: its rows, as draw_info places them */
+    if (l->show_info && !l->discs[l->sel].folder && l->discs[l->sel].has_resume && x >= PANEL_X &&
+        x < PANEL_X + PANEL_W && y >= BIG_Y + 40 && y < BIG_Y + 2 * ICON_H)
+        return y < BIG_Y + 98 ? PLAT_BTN_CROSS : PLAT_BTN_SQUARE;
     if (x >= BIG_X && x < BIG_X + 2 * ICON_W && y >= BIG_Y && y < BIG_Y + 2 * ICON_H)
         return PLAT_BTN_CROSS;
     if (x < SMALL_X - 16 || x >= SMALL_X + ICON_W + 16)
