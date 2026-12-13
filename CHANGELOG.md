@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.1 (2026-12-13)
 
 - Volume boost, a new row in the options panel during a movie, for discs mixed quietly: +1, +2 and +3 make the sound 3, 6 and 9 dB louder, and a limiter keeps loud moments under full scale, so speech gets louder without the loud scenes distorting. It is kept for every disc, and works on UMDs and DVDs. Requested in issue #3.
 - On touch screens, the rows of a long panel are a little shorter, so the options panel stays between the clock and the time bar.
