@@ -598,12 +598,38 @@ static void library_dirs(char *dirs, int allowed)
    beats (24 and 30 frames a second on 60 Hz are every 2.5 and 2 beats) and not on a timer that
    drifts against them. */
 static int vsync_hit;
+static uint64_t vsync_count, vsync_last_ns;
+static double vsync_period_us = 16666.7;   /* measured from the frame times */
+static int vsync_measured;                  /* refreshes that went into vsync_period_us */
 
 static void on_vsync(long frame_time_ns, void *data)
 {
-    (void)frame_time_ns;
+    uint64_t ns = (uint64_t)frame_time_ns;
+
     (void)data;
     vsync_hit = 1;
+    if (vsync_last_ns && ns > vsync_last_ns) {
+        double d = (double)(ns - vsync_last_ns) / 1000.0;
+        long n = lround(d / vsync_period_us);      /* refreshes since the last callback */
+        if (n < 1)
+            n = 1;
+        vsync_count += (uint64_t)n;
+        /* the average of single steps, slowly: a refresh rate that changes is followed */
+        if (n == 1 && d > vsync_period_us * 0.8 && d < vsync_period_us * 1.2) {
+            vsync_period_us += (d - vsync_period_us) / (vsync_measured < 100 ? vsync_measured + 1 : 100);
+            vsync_measured++;
+        }
+    }
+    vsync_last_ns = ns;
+}
+
+int plat_display_clock(uint64_t *count, double *period_us)
+{
+    if (vsync_measured < 120)      /* two seconds of refreshes before the period counts */
+        return 0;
+    *count = vsync_count;
+    *period_us = vsync_period_us;
+    return 1;
 }
 
 static void wait_vsync(AChoreographer *chor, uint64_t start)

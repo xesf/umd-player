@@ -18,6 +18,7 @@ typedef struct app_settings {
     int logs;                 /* 1: write log.txt in the data folder */
     int skip_clips;           /* 1: ✕ ends any clip but the movie, even one the disc locks */
     int group_folders;        /* 1: the library shows each subfolder as one entry to open; 0: every disc in one list */
+    int sync_display;         /* 1: the screen's refreshes pace the movie, its sound stretched to match; 0: the sound does */
 } app_settings;
 
 /* The settings, loaded on first use (defaults: Zoom, English audio, subtitles in the system

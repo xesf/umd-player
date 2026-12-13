@@ -222,6 +222,12 @@ uint32_t plat_buttons(void);            /* buttons held now */
 /* The left stick's vertical position: -127 pushed fully up to 127 fully down, 0 at rest or
    without a stick. The library scrolls with it, faster the further it is pushed. */
 int plat_stick_y(void);
+/* Where the frame loop runs once per refresh of the screen: 1, with the refreshes counted
+   since some start (a refresh the loop missed counts too) and the refresh period, measured,
+   in microseconds. 0 where the loop runs on a timer, or before the period is known. The
+   player then paces the movie by the screen and stretches its sound to match. */
+int plat_display_clock(uint64_t *count, double *period_us);
+
 /* The front touch screen: 1 while a finger is on it, with its position in 960x544 screen
    pixels. 0 on platforms without one. */
 int plat_touch(int *x, int *y);

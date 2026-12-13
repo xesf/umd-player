@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Screen sync, a new row in the options panel during a movie: with Display (the default) the screen's refreshes pace the movie, so its pictures change on a steady beat, and the sound is stretched by the small difference between the screen's rate and the disc's (0.35% on a 60.17 Hz handheld screen). Before, a picture stayed on screen one refresh longer every few seconds. With Audio, the sound paces the movie as before. Display works on Android; the other platforms use Audio until their frame loops follow the screen's refreshes.
+
 ## v1.1.1 (2026-12-13)
 
 - Android: the picture changes on the screen's refresh beats, so 24 and 30 frames a second look even instead of uneven. The video decodes on its own thread, a new picture is scaled on as many threads as the phone has cores (up to 8), and pictures are decoded straight into the window's RGBA order, so the frame loop no longer misses a refresh when a picture takes long.

@@ -1,5 +1,6 @@
 #include "player.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,7 +48,7 @@
 #define TOAST_US      2500000
 #define SCRUB_DELAY   400000             /* us left or right is held before scrubbing starts */
 #define DETECT_US     5000000            /* border detection interval */
-#define MENU_ROWS     5
+#define MENU_ROWS     6
 #define CATCH_UP      5400               /* 90 kHz: a picture this late is still shown, not dropped (60 ms) */
 #define LATE_TICKS    4050               /* a picture shown this late counts as running late (45 ms) */
 #define CALM_US       30000000           /* clean playback before going back to the lower CPU speed */
@@ -55,7 +56,7 @@
 #define MIN_TITLE     (60 * 90000)       /* L and R skip shorter titles: menus, logos, warnings */
 #define RESUME_TAIL   (30 * 90000)       /* within 30 s of the end, start over next time */
 #define PTS_REORDER   90000              /* the reader stops this far past a title's end */
-enum { ROW_AUDIO, ROW_SUBTITLES, ROW_SCREEN, ROW_SCANLINES, ROW_CHAPTER };
+enum { ROW_AUDIO, ROW_SUBTITLES, ROW_SCREEN, ROW_SCANLINES, ROW_SYNC, ROW_CHAPTER };
 
 enum { AU_PENDING, AU_READY, AU_DROP };
 
@@ -140,6 +141,12 @@ struct player {
     uint64_t late_us;                /* when playback last ran late or short */
     uint64_t calm_us;                /* clean playback needed to drop back to the lower speed */
     uint64_t silence_frames;         /* frames of silence the callback produced: not on the clock */
+    /* Screen sync (display_clock): the callback reads the sound at ds_ratio frames per frame
+       it plays, between samples where it falls (rs_frac past pcm_read, rs_prev before it). */
+    int ds_on;
+    double ds_ratio, rs_frac;
+    int16_t rs_prev[2];
+    uint64_t rs_out, rs_in;          /* frames played and sound frames read since the clock's start */
 
     /* Reader thread only. */
     plat_thread *reader;
@@ -220,6 +227,11 @@ struct player {
     uint64_t clk_base;                   /* the steered clock at clk_us */
     uint64_t drain_us, drain_pts;        /* when the title's audio ran out, and the clock then */
     uint64_t wall_base_us, wall_base_pts;
+    /* Screen sync: the clock moves ds_tick (90 kHz) a refresh from ds_base_pts at refresh
+       ds_base_v, the sound at ds_speed (corrected by ds_err, the sound ahead of the clock). */
+    int ds_base_set;
+    uint64_t ds_base_v, ds_last_v;
+    double ds_base_pts, ds_tick, ds_speed, ds_err;
     uint64_t last_report_us;
     /* Playback timing for the log, one line every 2 s (see report_timing). */
     struct {
@@ -601,13 +613,61 @@ static void reader_main(void *user)
 
 /* ---- audio callback (platform thread) ---- */
 
+/* Screen sync: frames of sound at ds_ratio sound frames each, read between samples with a
+   4-point (Catmull-Rom) curve. A ratio within 1% of 1 changes the pitch by under a sixth of a
+   semitone. Lock held. Returns the frames written. */
+static int stretch(player *p, int16_t *out, int frames)
+{
+    double fr = p->rs_frac, r = p->ds_ratio;
+    int n = 0;
+
+    while (n < frames) {
+        const int16_t *a, *b, *c;
+        if (p->pcm_count < 3) {
+            if (!p->eof || p->pcm_count == 0)
+                break;
+            /* the last samples of the title, as they are, so the sound ends */
+            out[n * 2] = p->pcm[p->pcm_read * 2];
+            out[n * 2 + 1] = p->pcm[p->pcm_read * 2 + 1];
+            p->pcm_read = (p->pcm_read + 1) % PCM_FRAMES;
+            p->pcm_count--;
+            p->pcm_consumed++;
+            p->rs_in++;
+            n++;
+            continue;
+        }
+        a = &p->pcm[p->pcm_read * 2];
+        b = &p->pcm[(p->pcm_read + 1) % PCM_FRAMES * 2];
+        c = &p->pcm[(p->pcm_read + 2) % PCM_FRAMES * 2];
+        for (int ch = 0; ch < 2; ch++) {
+            double x0 = p->rs_prev[ch], x1 = a[ch], x2 = b[ch], x3 = c[ch];
+            double y = x1 + 0.5 * fr * (x2 - x0 + fr * (2 * x0 - 5 * x1 + 4 * x2 - x3 + fr * (3 * (x1 - x2) + x3 - x0)));
+            out[n * 2 + ch] = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : lrint(y));
+        }
+        n++;
+        for (fr += r; fr >= 1.0 && p->pcm_count >= 3; fr -= 1.0) {
+            p->rs_prev[0] = p->pcm[p->pcm_read * 2];
+            p->rs_prev[1] = p->pcm[p->pcm_read * 2 + 1];
+            p->pcm_read = (p->pcm_read + 1) % PCM_FRAMES;
+            p->pcm_count--;
+            p->pcm_consumed++;
+            p->rs_in++;
+        }
+    }
+    p->rs_frac = fr < 1.0 ? fr : 0.0;
+    p->rs_out += (uint64_t)frames;
+    return n;
+}
+
 static void audio_fill(void *user, int16_t *out, int frames)
 {
     player *p = (player *)user;
     int n = 0;
 
     plat_mutex_lock(p->lock);
-    if (p->audio_started) {
+    if (p->audio_started && p->ds_on) {
+        n = stretch(p, out, frames);
+    } else if (p->audio_started) {
         n = frames < (int)p->pcm_count ? frames : (int)p->pcm_count;
         for (int i = 0; i < n; i++) {
             out[i * 2] = p->pcm[(p->pcm_read + i) % PCM_FRAMES * 2];
@@ -744,12 +804,105 @@ static void drain_video(player *p)
     plat_mutex_unlock(p->lock);
 }
 
+/* Screen sync: whether the screen paces this play, and how. The disc's pictures are timed on a
+   grid of fps / 2 steps (59.94 a second for NTSC, so 24 and 30 frames a second both fit); the
+   grid step nearest a refresh plays each refresh, the movie and its sound speeded up or slowed
+   to match. More than 1% from the disc's own speed, the sound paces it as before. */
+static int display_sync_choice(const player *p, double *tick, double *speed)
+{
+    uint64_t vc;
+    double per, fps, hz, grid;
+    long k;
+
+    if (!settings_get()->sync_display || !plat_display_clock(&vc, &per) || per <= 0)
+        return 0;
+    fps = p->sps.num_units_in_tick ? (double)p->sps.time_scale / (2.0 * p->sps.num_units_in_tick) : 30000.0 / 1001.0;
+    if (fps < 10 || fps > 120)
+        fps = 30000.0 / 1001.0;
+    hz = 1e6 / per;
+    k = lround(2.0 * hz / fps);
+    if (k < 1)
+        return 0;
+    grid = fps * (double)k / 2.0;
+    *tick = 90000.0 / grid;
+    *speed = hz / grid;
+    plat_log("sync: screen %.3f Hz, movie steps %.3f a second: %s\n", hz, grid,
+             fabs(*speed - 1.0) <= 0.01 ? "the screen paces it" : "too far apart, the sound paces it");
+    return fabs(*speed - 1.0) <= 0.01;
+}
+
+/* The clock with screen sync: refreshes since the play started, ds_tick each; video pictures
+   then change on a steady cadence. The sound is stretched to the same speed, and its position
+   (what has been heard) pulls the stretch slowly (0.3% at most) so it stays with the pictures. */
+static int display_clock(player *p, uint64_t *now)
+{
+    uint64_t played, vc;
+    double per, content, raw, est, err, adj;
+
+    if (!p->audio_started || !plat_display_clock(&vc, &per))
+        return 0;
+    played = plat_audio_played();
+    played = played > p->audio_base_played ? played - p->audio_base_played : 0;
+    plat_mutex_lock(p->lock);
+    content = (double)p->rs_in + p->rs_frac - ((double)p->rs_out - (double)played) * p->ds_ratio;
+    plat_mutex_unlock(p->lock);
+    raw = (double)p->pcm_first_pts + (content > 0 ? content : 0) * 90000.0 / AUDIO_RATE;
+    if (!p->ds_base_set && played < AUDIO_RATE / 4) {
+        /* the sound is starting (an output takes 50 to 150 ms, and its count moves in steps
+           meanwhile): the pictures follow it for a quarter second played, then the refreshes
+           count from there, or the pictures would run that far ahead */
+        *now = p->clk_last = (uint64_t)raw;
+        return 1;
+    }
+    if (!p->ds_base_set) {
+        /* the pictures due half a refresh after the refresh that shows them: far from either */
+        double base = raw;
+        if (p->frame_count > 0) {
+            double ph = fmod((double)p->frames[0].pts - raw, p->ds_tick);
+            if (ph < 0)
+                ph += p->ds_tick;
+            base = raw + ph - p->ds_tick / 2;
+        }
+        p->ds_base_pts = base;
+        p->ds_base_v = p->ds_last_v = vc;
+        p->ds_err = 0;
+        p->ds_base_set = 1;
+    }
+    est = p->ds_base_pts + (double)(vc - p->ds_base_v) * p->ds_tick;
+    if (vc != p->ds_last_v) {
+        /* once a refresh: the speed from the measured period, and the pull */
+        p->ds_last_v = vc;
+        err = raw - est;
+        if (fabs(err) > 9000) {
+            plat_log("sync: sound %.0f ms from the pictures, starting again from the sound\n", err / 90.0);
+            p->ds_base_pts = est = raw;
+            p->ds_base_v = vc;
+            err = 0;
+            p->ds_err = 0;
+        }
+        p->ds_err += (err - p->ds_err) * 0.05;
+        p->ds_speed = p->ds_tick / 90000.0 / (per / 1e6);
+        adj = -p->ds_err / 90000.0 * 0.25;
+        adj = adj > 0.003 ? 0.003 : adj < -0.003 ? -0.003 : adj;
+        plat_mutex_lock(p->lock);
+        p->ds_ratio = p->ds_speed * (1.0 + adj);
+        plat_mutex_unlock(p->lock);
+    }
+    if (est < (double)p->clk_last)
+        est = (double)p->clk_last;
+    p->clk_last = (uint64_t)est;
+    *now = p->clk_last;
+    return 1;
+}
+
 /* The playback clock in 90 kHz. Audio drives it; without audio, wall time does. */
 static int clock_now(player *p, uint64_t *now)
 {
     uint64_t played, raw, est, t;
     int drained;
 
+    if (p->has_audio && p->ds_on)
+        return display_clock(p, now);
     if (p->has_audio) {
         if (!p->audio_started)
             return 0;
@@ -816,6 +969,14 @@ static void maybe_start(player *p)
     plat_mutex_lock(p->lock);
     ready = p->have_audio_pts && (p->pcm_count >= START_AUDIO || p->eof);
     if (ready) {
+        double tick = 0, speed = 1;
+        p->ds_on = display_sync_choice(p, &tick, &speed);
+        p->ds_tick = tick;
+        p->ds_speed = p->ds_ratio = speed;
+        p->ds_base_set = 0;
+        p->rs_frac = 0;
+        p->rs_prev[0] = p->rs_prev[1] = 0;
+        p->rs_out = p->rs_in = 0;
         p->audio_started = 1;
         p->silence_frames = 0;
     }
@@ -825,6 +986,8 @@ static void maybe_start(player *p)
         p->audio_base_played = plat_audio_played();
         plat_mutex_lock(p->lock);
         p->silence_frames = 0;
+        p->rs_out = p->rs_in = 0;            /* the clock starts here, as the played count does */
+        p->rs_frac = 0;
         plat_mutex_unlock(p->lock);
         p->audio_open = 1;
     }
@@ -870,6 +1033,7 @@ static void restart_reader(player *p, uint64_t target, int audio, int sub)
     for (int i = 0; i < DEMUX_AUDIO_TRACKS; i++)
         p->aq[i].first = p->aq[i].count = 0;
     p->audio_started = 0;
+    p->ds_on = 0;
     p->silence_frames = 0;
     p->min_pts = target;
     while (p->sub_count > 0)
@@ -1161,6 +1325,7 @@ static void build_osd(player *p, osd_view *v)
         v->rows[ROW_SUBTITLES].icon = ICON_SUBTITLES;
         v->rows[ROW_SCREEN].icon = ICON_SCREEN;
         v->rows[ROW_SCANLINES].icon = ICON_SCREEN;
+        v->rows[ROW_SYNC].icon = ICON_PLAY;
         v->rows[ROW_CHAPTER].icon = ICON_CHAPTERS;
         snprintf(v->rows[ROW_AUDIO].label, sizeof(v->rows[0].label), "Audio");
         stream_name(p, UMDV_STREAM_AUDIO, p->has_audio ? p->want_audio : DEMUX_NONE, v->rows[ROW_AUDIO].value,
@@ -1174,6 +1339,9 @@ static void build_osd(player *p, osd_view *v)
         snprintf(v->rows[ROW_SCREEN].value, sizeof(v->rows[0].value), "%s", screen_mode_name(p->mode));
         snprintf(v->rows[ROW_SCANLINES].label, sizeof(v->rows[0].label), "Scanlines");
         snprintf(v->rows[ROW_SCANLINES].value, sizeof(v->rows[0].value), "%s", settings_get()->scanlines ? "On" : "Off");
+        snprintf(v->rows[ROW_SYNC].label, sizeof(v->rows[0].label), "Screen sync");
+        snprintf(v->rows[ROW_SYNC].value, sizeof(v->rows[0].value), "%s",
+                 !settings_get()->sync_display ? "Audio" : p->ds_on ? "Display" : "Display (off)");
         snprintf(v->rows[ROW_CHAPTER].label, sizeof(v->rows[0].label), "Chapter");
         {
             uint64_t at = p->playlist.chapters[p->title->first_chapter + p->menu_chapter].pts;
@@ -1429,6 +1597,11 @@ static void menu_input(player *p, uint32_t pressed)
             settings_save();
             p->dirty = 1;
             break;
+        case ROW_SYNC:
+            settings_get()->sync_display = !settings_get()->sync_display;   /* for every disc, kept */
+            settings_save();
+            seek_to(p, (int64_t)now_or_shown(p), "sync");     /* the clock starts again the new way */
+            break;
         default:
             p->menu_chapter = (p->menu_chapter + dir + p->title->chapter_count) % p->title->chapter_count;
             break;
@@ -1674,6 +1847,7 @@ static void toggle_pause(player *p)
     p->paused = !p->paused;
     toast(p, p->paused ? ICON_PAUSE : ICON_PLAY, p->paused ? "Paused" : "Play");
     p->clk_raw = 0;   /* restart the extrapolation after a pause */
+    p->ds_base_set = 0;
     p->last_frame_us = plat_time_us();   /* time paused is not a stall */
     if (p->has_audio)
         plat_audio_pause(p->paused);
@@ -2160,6 +2334,8 @@ static void report_timing(player *p)
                  p->tm.worst_decode_us / 1000.0, p->tm.worst_present_us / 1000.0, p->tm.worst_save_us / 1000.0, p->tm.worst_detect_us / 1000.0, p->tm.worst_osd_us / 1000.0, p->tm.caught_up,
                  p->power_full || p->layer ? "full" : "playback", p->has_audio ? "on" : "none",
                  (double)(p->shown_pts - p->title->start_pts) / 90000.0);
+    if (span && p->ds_on)
+        plat_log("sync: sound at %.3f%% speed, %.1f ms from the pictures\n", (p->ds_ratio - 1.0) * 100.0, p->ds_err / 90.0);
     p->tm.since = now;
     p->tm.n = 0;
     p->tm.decode_us = p->tm.present_us = p->tm.update_us = 0;

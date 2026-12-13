@@ -39,6 +39,13 @@ int plat_touch_ui(void)
     return 0;
 }
 
+int plat_display_clock(uint64_t *count, double *period_us)
+{
+    (void)count;
+    (void)period_us;
+    return 0;                      /* the frame loop runs on a timer */
+}
+
 int plat_touch(int *x, int *y)
 {
     SceTouchData t;
