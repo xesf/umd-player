@@ -24,71 +24,113 @@ static box to_box(plat_rect r, int w, int h)
 #define MAX_W 8192
 
 /* The video: the source rectangle scaled into the box, bilinear. Each source row is
-   interpolated across once (rows[]), then output rows blend two of those. */
+   interpolated across once (rows[]), then output rows blend two of those. The box's rows are
+   split into bands, each drawn on its own thread where the platform allows it
+   (PLAT_VIDEO_ASYNC): scaling a picture is the longest part of a frame. */
+#ifdef PLAT_VIDEO_ASYNC
+#define VBANDS 4
+#else
+#define VBANDS 1
+#endif
+
+static int col_off[MAX_W], col_w[MAX_W];
+static uint16_t band_rows[VBANDS][2][MAX_W * 3];   /* source rows interpolated across, 8.8 fixed point */
+
+typedef struct video_band {
+    uint8_t *out;
+    int h, stride;
+    const plat_frame *f;
+    box b;
+    int sx0, sy0, sh, x0, n, y_from, y_to, slot;
+    int64_t stepy;
+} video_band;
+
+static void draw_band(void *user)
+{
+    const video_band *j = user;
+    uint16_t (*rows)[MAX_W * 3] = band_rows[j->slot];
+    int row_y[2] = {-1, -1};
+
+    for (int y = j->y_from; y < j->y_to; y++) {
+        int64_t fy = (int64_t)(y - j->b.y0) * j->stepy + j->stepy / 2 - 32768;
+        int iy = (int)(fy >> 16), wy = (int)(fy & 0xFFFF) >> 8;
+        const uint16_t *t, *u;
+        uint8_t *o = j->out + y * j->stride + j->x0 * 4;
+        if (fy < 0)
+            iy = 0, wy = 0;
+        if (iy >= j->sh - 1)
+            iy = j->sh - 1, wy = 0;
+        /* rows iy and iy + 1, interpolated across, kept while they are needed */
+        for (int k = 0; k < 2; k++) {
+            int want = iy + k, slot = want & 1;
+            if (k == 1 && !wy)
+                break;
+            if (row_y[slot] != want) {
+                const uint8_t *src = j->f->bgra + (j->sy0 + want) * j->f->stride;
+                uint16_t *d = rows[slot];
+                for (int c = 0; c < j->n; c++, d += 3) {
+                    const uint8_t *a = src + col_off[c];
+                    int wx = col_w[c], nx = wx ? 4 : 0;
+                    d[0] = (uint16_t)((a[0] << 8) + (a[nx] - a[0]) * wx);
+                    d[1] = (uint16_t)((a[1] << 8) + (a[1 + nx] - a[1]) * wx);
+                    d[2] = (uint16_t)((a[2] << 8) + (a[2 + nx] - a[2]) * wx);
+                }
+                row_y[slot] = want;
+            }
+        }
+        t = rows[iy & 1];
+        u = wy ? rows[(iy + 1) & 1] : t;
+        for (int c = 0; c < j->n; c++, o += 4, t += 3, u += 3) {
+            o[0] = (uint8_t)(((t[0] << 8) + (u[0] - t[0]) * wy + 32768) >> 16);
+            o[1] = (uint8_t)(((t[1] << 8) + (u[1] - t[1]) * wy + 32768) >> 16);
+            o[2] = (uint8_t)(((t[2] << 8) + (u[2] - t[2]) * wy + 32768) >> 16);
+            o[3] = 255;
+        }
+    }
+}
+
 static void draw_video(uint8_t *out, int w, int h, int stride, const plat_frame *f, const plat_present_info *info)
 {
-    static int col_off[MAX_W], col_w[MAX_W];
-    static uint16_t rows[2][MAX_W * 3];   /* source rows interpolated across, 8.8 fixed point */
-    int row_y[2] = {-1, -1};
     box b = to_box(info->dst, w, h);
     int bw = b.x1 - b.x0, bh = b.y1 - b.y0;
     int sx0 = info->src_x, sy0 = info->src_y, sw = info->src_w, sh = info->src_h;
     int x0 = b.x0 < 0 ? 0 : b.x0, x1 = b.x1 > w ? w : b.x1, n = x1 - x0;
+    int64_t stepx, stepy;
+    int y0, y1, bands;
+    video_band job[VBANDS];
+    plat_thread *th[VBANDS] = {0};
+
     if (bw <= 0 || bh <= 0 || sw <= 0 || sh <= 0 || n <= 0 || n > MAX_W)
         return;
     if (sx0 + sw > f->width)
         sw = f->width - sx0;
     if (sy0 + sh > f->height)
         sh = f->height - sy0;
-    {
-        int64_t stepx = ((int64_t)sw << 16) / bw, stepy = ((int64_t)sh << 16) / bh;
-        for (int x = x0; x < x1; x++) {
-            int64_t fx = (int64_t)(x - b.x0) * stepx + stepx / 2 - 32768;
-            int ix = (int)(fx >> 16), wx = (int)(fx & 0xFFFF) >> 8;
-            if (fx < 0)
-                ix = 0, wx = 0;
-            if (ix >= sw - 1)
-                ix = sw - 1, wx = 0;
-            col_off[x - x0] = (sx0 + ix) * 4;
-            col_w[x - x0] = wx;
-        }
-        for (int y = b.y0 < 0 ? 0 : b.y0; y < b.y1 && y < h; y++) {
-            int64_t fy = (int64_t)(y - b.y0) * stepy + stepy / 2 - 32768;
-            int iy = (int)(fy >> 16), wy = (int)(fy & 0xFFFF) >> 8;
-            const uint16_t *t, *u;
-            uint8_t *o = out + y * stride + x0 * 4;
-            if (fy < 0)
-                iy = 0, wy = 0;
-            if (iy >= sh - 1)
-                iy = sh - 1, wy = 0;
-            /* rows iy and iy + 1, interpolated across, kept while they are needed */
-            for (int k = 0; k < 2; k++) {
-                int want = iy + k, slot = want & 1;
-                if (k == 1 && !wy)
-                    break;
-                if (row_y[slot] != want) {
-                    const uint8_t *src = f->bgra + (sy0 + want) * f->stride;
-                    uint16_t *d = rows[slot];
-                    for (int c = 0; c < n; c++, d += 3) {
-                        const uint8_t *a = src + col_off[c];
-                        int wx = col_w[c], nx = wx ? 4 : 0;
-                        d[0] = (uint16_t)((a[0] << 8) + (a[nx] - a[0]) * wx);
-                        d[1] = (uint16_t)((a[1] << 8) + (a[1 + nx] - a[1]) * wx);
-                        d[2] = (uint16_t)((a[2] << 8) + (a[2 + nx] - a[2]) * wx);
-                    }
-                    row_y[slot] = want;
-                }
-            }
-            t = rows[iy & 1];
-            u = wy ? rows[(iy + 1) & 1] : t;
-            for (int c = 0; c < n; c++, o += 4, t += 3, u += 3) {
-                o[0] = (uint8_t)(((t[0] << 8) + (u[0] - t[0]) * wy + 32768) >> 16);
-                o[1] = (uint8_t)(((t[1] << 8) + (u[1] - t[1]) * wy + 32768) >> 16);
-                o[2] = (uint8_t)(((t[2] << 8) + (u[2] - t[2]) * wy + 32768) >> 16);
-                o[3] = 255;
-            }
-        }
+    stepx = ((int64_t)sw << 16) / bw;
+    stepy = ((int64_t)sh << 16) / bh;
+    for (int x = x0; x < x1; x++) {
+        int64_t fx = (int64_t)(x - b.x0) * stepx + stepx / 2 - 32768;
+        int ix = (int)(fx >> 16), wx = (int)(fx & 0xFFFF) >> 8;
+        if (fx < 0)
+            ix = 0, wx = 0;
+        if (ix >= sw - 1)
+            ix = sw - 1, wx = 0;
+        col_off[x - x0] = (sx0 + ix) * 4;
+        col_w[x - x0] = wx;
     }
+    y0 = b.y0 < 0 ? 0 : b.y0;
+    y1 = b.y1 < h ? b.y1 : h;
+    bands = y1 - y0 >= 120 ? VBANDS : 1;      /* a small picture is not worth the threads */
+    for (int k = 0; k < bands; k++) {
+        job[k] = (video_band){out, h, stride, f, b, sx0, sy0, sh, x0, n,
+                              y0 + (y1 - y0) * k / bands, y0 + (y1 - y0) * (k + 1) / bands, k, stepy};
+        if (k > 0 && !(th[k] = plat_thread_start(draw_band, &job[k], "scale")))
+            draw_band(&job[k]);
+    }
+    draw_band(&job[0]);
+    for (int k = 1; k < bands; k++)
+        if (th[k])
+            plat_thread_join(th[k]);
 }
 
 /* An RGBA image with straight alpha, scaled (nearest) into the box and blended. Source rows
