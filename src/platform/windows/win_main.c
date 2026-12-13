@@ -11,6 +11,7 @@
 #include <shellapi.h>
 #include <mmsystem.h>
 #include <xinput.h>
+#include <dwmapi.h>
 
 #include "../platform.h"
 #include "../soft/soft.h"
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #define WINDOW_W 960
 #define WINDOW_H 544
@@ -112,11 +114,54 @@ int plat_touch_ui(void)
     return 0;
 }
 
+/* The frame loop waits for the desktop compositor's next refresh (DwmFlush), and reads its
+   refresh count and period (DwmGetCompositionTimingInfo). dwmapi.dll is loaded when the app
+   starts, so nothing more is linked. On a screen over 90 Hz the loop waits 2 or 3 refreshes.
+   Where DWM returns at once (no composition, the window minimized), that frame sleeps to 1/60 s. */
+typedef HRESULT(WINAPI *dwm_flush_fn)(void);
+typedef HRESULT(WINAPI *dwm_timing_fn)(HWND, DWM_TIMING_INFO *);
+static dwm_flush_fn dwm_flush;
+static dwm_timing_fn dwm_timing;
+static uint64_t frame_refresh;     /* the compositor's refresh count when this frame started */
+static double refresh_us;          /* its refresh period */
+static int refresh_div = 1, dwm_waited;
+
+static void load_dwm(void)
+{
+    HMODULE m = LoadLibraryW(L"dwmapi.dll");
+    if (!m)
+        return;
+    dwm_flush = (dwm_flush_fn)(void (*)(void))GetProcAddress(m, "DwmFlush");
+    dwm_timing = (dwm_timing_fn)(void (*)(void))GetProcAddress(m, "DwmGetCompositionTimingInfo");
+}
+
+/* The refresh count and period now; 0 when DWM cannot tell. */
+static int dwm_refresh(void)
+{
+    DWM_TIMING_INFO t;
+    LARGE_INTEGER f;
+
+    if (!dwm_timing)
+        return 0;
+    memset(&t, 0, sizeof(t));
+    t.cbSize = sizeof(t);
+    if (FAILED(dwm_timing(NULL, &t)) || !QueryPerformanceFrequency(&f) || !t.qpcRefreshPeriod)
+        return 0;
+    frame_refresh = t.cRefresh;
+    refresh_us = (double)t.qpcRefreshPeriod * 1e6 / (double)f.QuadPart;
+    refresh_div = (int)lround(14500.0 / refresh_us);
+    if (refresh_div < 1)
+        refresh_div = 1;
+    return 1;
+}
+
 int plat_display_clock(uint64_t *count, double *period_us)
 {
-    (void)count;
-    (void)period_us;
-    return 0;                      /* the frame loop runs on a timer */
+    if (!dwm_waited || refresh_us <= 0)
+        return 0;
+    *count = frame_refresh / (uint64_t)refresh_div;
+    *period_us = refresh_us * refresh_div;
+    return 1;
 }
 
 int plat_touch(int *x, int *y)
@@ -424,6 +469,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     args[n] = NULL;
     timeBeginPeriod(1);
     load_xinput();
+    load_dwm();
     if (open_window(inst) < 0)
         return 1;
     if (app_init(n, args) != 0)
@@ -438,8 +484,19 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             DispatchMessageW(&m);
         }
         test_keys();
+        if (!dwm_refresh())
+            dwm_waited = 0;
         if (quit || !app_frame())
             break;
+        if (dwm_flush) {
+            for (int i = 0; i < refresh_div; i++)
+                dwm_flush();
+            /* the frame and the wait under 60% of a refresh: DwmFlush returned at once, the
+               compositor is not running for this window */
+            dwm_waited = refresh_us > 0 && (double)(plat_time_us() - start) >= refresh_us * refresh_div * 0.6;
+            if (dwm_waited)
+                continue;
+        }
         took = plat_time_us() - start;
         if (took < 16000)
             Sleep((DWORD)((16667 - took) / 1000));
