@@ -106,7 +106,7 @@ The checksums read the whole image, so each sheet takes a while. Writing stops w
 | Select | Show the time bar |
 | ○ | Back to the library |
 
-The touch screen also works: tap to show or hide the time bar, and while it shows, slide along it and lift your finger to jump there.
+The touch screen also works; see [Touch screen](#touch-screen).
 
 ![The time bar](manual/player-bar.png)
 
@@ -114,7 +114,12 @@ The time bar shows the disc's name, the position and the length. It appears when
 
 ![The options panel](manual/player-options.png)
 
-The options panel (△) changes the audio and subtitle tracks while the movie plays, the screen mode, scanlines (thin dark lines across the picture, like an old TV; off by default, and kept for every disc), and the chapter. It also shows the date, time and battery. Use Up and Down to choose a row and Left and Right to change it. On the chapter row, ✕ jumps to the chosen chapter. ○ or △ closes the panel.
+The options panel (△) changes the audio and subtitle tracks while the movie plays, the screen mode, scanlines (thin dark lines across the picture, like an old TV; off by default, and kept for every disc), Screen sync, and the chapter. It also shows the date, time and battery. Use Up and Down to choose a row and Left and Right to change it. On the chapter row, ✕ jumps to the chosen chapter. ○ or △ closes the panel.
+
+Screen sync chooses what paces the movie, and is kept for every disc:
+
+- **Display** (the default): the pictures change on a steady beat of the screen's refreshes, and the sound plays up to 1% faster or slower to match. You do not hear the difference.
+- **Audio**: the sound plays at its own speed and the pictures follow it. Where the screen's rate and the disc's differ, a picture stays on screen one refresh longer every few seconds.
 
 ### Screen modes
 
@@ -122,6 +127,19 @@ The options panel (△) changes the audio and subtitle tracks while the movie pl
 - **Zoom** (the default): finds black bars inside the picture and fills the screen with what is inside, cropping at most 10%.
 - **Fill**: fills the screen and crops what does not fit.
 - **Stretch**: fills the screen and ignores the shape.
+
+## Touch screen
+
+| Where | What to do |
+|---|---|
+| Library | Drag up or down to move through the discs. Tap a disc above or below to select it, and the selected disc to play it. Tap a letter on the right edge to jump to it. Tap Settings or Manual at the bottom right. |
+| Settings and options panel | Tap a row to choose it, tap its value (the right part of the row) to change it, and tap outside the panel to close it. |
+| During a movie | Tap to show or hide the time bar. While it shows, slide along it and lift your finger to jump there, or tap the pause icon to pause or play. |
+| Double tap during a movie | On the left or right third of the screen: back or forward 10 seconds. In the middle: pause or play. |
+| Disc menus | Tap an item to choose it. Swipe to move, as with the D-pad. |
+| Manual | Swipe, or tap the left or right half, to turn the page. |
+
+On phones and tablets the time bar also has an Options button that opens the options panel, and the rows of the panels are taller for a finger. Android's Back button or gesture works as ○.
 
 ## Disc menus
 

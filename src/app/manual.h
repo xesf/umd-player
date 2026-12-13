@@ -7,7 +7,7 @@
    the Vita manual's (tools/make_manual.py, from docs/manual.md), built into the binary, with
    a page of keyboard and gamepad keys first on computers. */
 
-#define MANUAL_PAGES 11       /* the keys page, then the 10 pages of the Vita manual */
+#define MANUAL_PAGES 12       /* the keys page, then the 11 pages of the Vita manual */
 
 typedef struct manual_page {
     const unsigned char *png;

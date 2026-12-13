@@ -124,7 +124,7 @@ class Page:
         A.save(self.c, os.path.join(out, '%03d.png' % number))
 
 
-PAGES = 10
+PAGES = 11
 
 
 def main():
@@ -196,11 +196,21 @@ def main():
     p.para('The options panel (Triangle) changes audio and subtitles while the movie plays, the '
            'screen mode, scanlines and the chapter.', chars=25)
     p.y = max(p.y, BAND + 74 + 272 + 16)
-    p.para('Up/Down: row. Left/Right: change. Cross on Chapter: go there. Circle: close. The panel '
-           'also shows the date, time and battery.')
+    p.para('Up/Down: row. Left/Right: change. Cross on Chapter: go there. Circle: close. Screen '
+           'sync: Display paces by the screen, Audio by the sound.')
     p.save(out, 6)
 
-    p = Page(base, 7, 'Disc menus')
+    p = Page(base, 7, 'Touch screen')
+    p.rows([('Library', 'Drag to scroll. Tap a disc to select it; tap it again to play.'),
+            ('Settings', 'Tap a row to choose it, its value to change it.'),
+            ('Movie', 'Tap: time bar. Slide along it to jump. Tap its pause icon.'),
+            ('Double tap', 'Sides: 10 s back or forward. Middle: pause.'),
+            ('Options', 'On phones and tablets, on the time bar.'),
+            ('Disc menus', 'Tap an item to choose it; swipe to move.'),
+            ('Manual', 'Swipe, or tap a half, to turn the page.')], key_w=190, chars=38)
+    p.save(out, 7)
+
+    p = Page(base, 8, 'Disc menus')
     p.para('With Start with: Disc, a disc plays as on a PSP: its logos and warnings, its own menu '
            'screens and choices, then the movie. A disc without menus plays its intros first.')
     p.rows([('D-pad', 'Move between menu items'), ('Cross', 'Choose'),
@@ -211,18 +221,18 @@ def main():
             ('Touch', 'Tap an item to choose it; swipe to move')], key_w=150)
     p.y += 8
     p.para('A disc you leave continues from there next time. Square in the library starts it over.')
-    p.save(out, 7)
+    p.save(out, 8)
 
-    p = Page(base, 8, 'Interactive movies (UMD-PG)')
+    p = Page(base, 9, 'Interactive movies (UMD-PG)')
     p.para('UMD-PG discs, such as Summer Days, are interactive movies: the story stops at choices, '
            'and what you choose decides what plays next. They always play through their own menus.')
     p.rows([('D-pad', 'Move between choices, or password digits'),
             ('Cross', 'Choose; during the story, pause or play'),
             ('Circle', 'During the story: show the password for this point'),
             ('Select', 'Back to the library; the disc continues from here next time')], key_w=130)
-    p.save(out, 8)
+    p.save(out, 9)
 
-    p = Page(base, 9, 'Passwords')
+    p = Page(base, 10, 'Passwords')
     p.para('A game on several discs carries your progress to the next disc with a 4-digit password. '
            'A password also takes you back to a point you reached before.')
     p.rows([('1', 'During the story, press Circle. Write down the password and the disc it is for.'),
@@ -230,9 +240,9 @@ def main():
             ('3', 'On that disc, choose the title menu option that loads a game (on discs 2 and 3 '
                   'of Summer Days, the start option).'),
             ('4', 'Up/Down change a digit, Left/Right move. Choose OK with Cross.')], key_w=40, chars=48)
-    p.save(out, 9)
+    p.save(out, 10)
 
-    p = Page(base, 10, 'Saved data and help')
+    p = Page(base, 11, 'Saved data and help')
     p.para('UMD Player remembers where you stopped each disc and its audio, subtitle and screen '
            'settings, where you left each disc played through its menus, and your settings, in '
            'ux0:data/umdplayer/. Deleting a file resets it.')
@@ -241,7 +251,7 @@ def main():
             ('Old icon', 'After an update: delete and install again'),
             ('Freezes', 'Send ux0:data/umdplayer/log.txt'),
             ('Menus', 'If a disc\'s menus misbehave, use Start with: Movie')], key_w=150)
-    p.save(out, 10)
+    p.save(out, 11)
 
     # The computers' keys, shown first in the app's own manual on Windows, Linux and macOS.
     p = Page(base, 0, 'Keyboard and gamepad')

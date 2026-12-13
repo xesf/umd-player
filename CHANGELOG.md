@@ -6,6 +6,7 @@
 - macOS: the frame loop runs on the display's refreshes (CVDisplayLink) instead of a 1/60 s timer that drifted against them, so 24 frames a second no longer comes out at an uneven 50 to 66 ms. On a 120 Hz screen the app runs on every second refresh.
 - Windows: the frame loop waits for the desktop compositor's refreshes (DwmFlush) instead of sleeping to 1/60 s, and gives Screen sync its refresh clock. Where the compositor does not wait (a minimized window), that frame sleeps as before.
 - Linux and the Steam Deck: the frame loop waits for the screen's refreshes with the kernel's DRM vblank wait (`/dev/dri/card*`, no library) instead of sleeping to 1/60 s, and gives Screen sync its refresh clock. Without a card it can open, it keeps the timer.
+- The manual has a Touch screen page, and explains Screen sync. On Android, a tap on Manual in the library opens it.
 - Vita: Screen sync reads the screen's refresh count and rate (59.94 Hz), so Display works there too; with the movie at the screen's rate, the sound stays at its own speed within the small correction.
 
 ## v1.1.1 (2026-12-13)

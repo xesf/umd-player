@@ -21,7 +21,7 @@ int library_has_discs(const char *dir);
 
 /* Call once per display refresh. Returns the index of the disc (or folder) the user picks,
    -1 to keep browsing, -3 when the library must be listed again (library_reload: "Reload
-   movies", or the Folders setting changed), or -4 for ○ inside a folder (library_back).
+   movies", or the Folders setting changed), -4 for ○ inside a folder (library_back), or -5 for a tap on the Manual hint.
    (Quitting is the PS button.) */
 int library_update(library *l, uint32_t pressed);
 

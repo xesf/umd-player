@@ -1476,6 +1476,17 @@ static int settings_hint_hit(int x, int y)
     return x >= UI_W - 20 - w - 24 && y >= UI_H - 80;
 }
 
+/* The Manual hint's box, left of Settings, on a touch screen with no buttons to press. */
+static int manual_hint_hit(int x, int y)
+{
+    const char *key = plat_keyboard_ui() ? "F1" : "START";
+    int w = osd_button_width(ICON_BUTTON_TRIANGLE, 1) + 6 + canvas_text_width("Settings", 1);
+    int mw = osd_key_width(key) + 6 + canvas_text_width("Manual", 1);
+    int x1 = UI_W - 20 - w - 24;
+
+    return plat_touch_ui() && x >= x1 - mw - 12 && x < x1 && y >= UI_H - 80;
+}
+
 /* At the bottom right: the buttons that open the settings and the manual. */
 static void draw_hints(canvas *c, int y, int back)
 {
@@ -2336,6 +2347,8 @@ static uint32_t touch_buttons(library *l)
     }
     if (settings_hint_hit(x, y))
         return PLAT_BTN_TRIANGLE;
+    if (manual_hint_hit(x, y))
+        return PLAT_BTN_START;
     if (x >= BIG_X && x < BIG_X + 2 * ICON_W && y >= BIG_Y && y < BIG_Y + 2 * ICON_H)
         return PLAT_BTN_CROSS;
     if (x < SMALL_X - 16 || x >= SMALL_X + ICON_W + 16)
@@ -2595,6 +2608,8 @@ int library_update(library *l, uint32_t pressed)
         l->ui_dirty = 1;
     }
     pressed |= touch_buttons(l) | scroll_buttons(l);
+    if ((pressed & PLAT_BTN_START) && !l->settings_open)
+        return -5;            /* a tap on Manual; the Start button itself opens it in main.c */
     if (l->settings_open) {
         settings_input(l, pressed);
         pressed = 0;

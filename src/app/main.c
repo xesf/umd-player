@@ -197,6 +197,11 @@ int app_frame(void)
         return lib != NULL;   /* back to the library, or quit after a direct play */
     }
     pick = library_update(lib, pressed);
+    if (pick == -5) {
+        library_suspend(lib);
+        manual_open(plat_keyboard_ui());
+        return 1;
+    }
     if (pick == -3 || pick == -4 || library_is_folder(lib, pick)) {
         /* Reload movies or a new Folders setting, back out of a folder, or into one */
         lib = pick == -3 ? library_reload(lib) : pick == -4 ? library_back(lib) : library_enter(lib, pick);
