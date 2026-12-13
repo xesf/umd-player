@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.2.0 (2026-12-13)
 
 - Screen sync, a new row in the options panel during a movie: with Display (the default) the screen's refreshes pace the movie, so its pictures change on a steady beat, and the sound is stretched by the small difference between the screen's rate and the disc's (0.35% on a 60.17 Hz handheld screen). Before, a picture stayed on screen one refresh longer every few seconds. With Audio, the sound paces the movie as before. Display works on every platform.
 - macOS: the frame loop runs on the display's refreshes (CVDisplayLink) instead of a 1/60 s timer that drifted against them, so 24 frames a second no longer comes out at an uneven 50 to 66 ms. On a 120 Hz screen the app runs on every second refresh.
 - Windows: the frame loop waits for the desktop compositor's refreshes (DwmFlush) instead of sleeping to 1/60 s, and gives Screen sync its refresh clock. Where the compositor does not wait (a minimized window), that frame sleeps as before.
 - Linux and the Steam Deck: the frame loop waits for the screen's refreshes with the kernel's DRM vblank wait (`/dev/dri/card*`, no library) instead of sleeping to 1/60 s, and gives Screen sync its refresh clock. Without a card it can open, it keeps the timer.
-- The library's hints show Select (Info: the disc's name and resume point). On Android, Info, Manual and Back are buttons to tap, like Settings.
-- The manual has a Touch screen page, and explains Screen sync. On Android, a tap on Manual in the library opens it, and a tap on Close at its top closes it.
 - Vita: Screen sync reads the screen's refresh count and rate (59.94 Hz), so Display works there too; with the movie at the screen's rate, the sound stays at its own speed within the small correction.
+- The library's hints show Select (Info: the disc's name and resume point). On Android, Info, Manual and Back are buttons to tap, like Settings, and so are the Resume and Play from Beginning rows of the Info panel.
+- The manual has a Touch screen page, and explains Screen sync. On Android, a tap on Manual in the library opens it, and a tap on Close at its top closes it.
 
 ## v1.1.1 (2026-12-13)
 
