@@ -139,6 +139,8 @@ Screen sync chooses what paces the movie, and is kept for every disc:
 | Disc menus | Tap an item to choose it. Swipe to move, as with the D-pad. |
 | Manual | Swipe, or tap the left or right half, to turn the page. |
 
+On phones and tablets, tap Manual in the library to open the manual, and Close at its top right to close it.
+
 On phones and tablets the time bar also has an Options button that opens the options panel, and the rows of the panels are taller for a finger. Android's Back button or gesture works as ○.
 
 ## Disc menus

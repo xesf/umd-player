@@ -207,7 +207,7 @@ def main():
             ('Double tap', 'Sides: 10 s back or forward. Middle: pause.'),
             ('Options', 'On phones and tablets, on the time bar.'),
             ('Disc menus', 'Tap an item to choose it; swipe to move.'),
-            ('Manual', 'Swipe, or tap a half, to turn the page.')], key_w=190, chars=38)
+            ('Manual', 'Swipe, or tap a half, to turn the page. Phones: Close at the top.')], key_w=190, chars=38)
     p.save(out, 7)
 
     p = Page(base, 8, 'Disc menus')

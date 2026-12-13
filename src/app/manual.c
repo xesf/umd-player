@@ -4,16 +4,30 @@
 #include <string.h>
 
 #include "../core/png.h"
+#include "../core/canvas.h"
+#include "osd.h"
 #include "../platform/platform.h"
 
 #define PAGE_W 960
 #define PAGE_H 544
 #define SWIPE  80             /* pixels a finger moves for a page turn */
+#define STRIP  58             /* the film strip at the top of each page: a tap there closes */
 
 static int open_, first, page, shown = -1;
 static uint8_t *rgba;
 static uint32_t present_id;
-static int touch_was, touch_x0, touch_x;
+static int touch_was, touch_x0, touch_y0, touch_x;
+
+/* On a touch screen, a Close button on the top film strip, where a tap closes the manual. */
+static void draw_close(void)
+{
+    canvas c = {rgba, PAGE_W, PAGE_H, PAGE_W * 4};
+    int w = osd_button_width(ICON_BUTTON_CIRCLE, 1) + 6 + canvas_text_width("Close", 1);
+    int x = PAGE_W - 24 - w;
+
+    canvas_round_rect(&c, x - 12, 10, w + 24, STRIP - 20, 8, RGBA(16, 22, 40, 235));
+    osd_draw_hint(&c, x, 21, ICON_BUTTON_CIRCLE, "Close");
+}
 
 /* Decodes the page and shows it over black. */
 static void show(void)
@@ -29,6 +43,8 @@ static void show(void)
                                 (uint32_t)(PAGE_W * 8 + 1) * PAGE_H) < 0)
             memset(rgba, 0, (size_t)PAGE_W * PAGE_H * 4);
         free(work);
+        if (plat_touch_ui())
+            draw_close();
         shown = page;
     }
     memset(&info, 0, sizeof(info));
@@ -55,6 +71,23 @@ int manual_update(uint32_t pressed)
 
     if (!open_)
         return 0;
+    /* A tap on the top film strip closes the manual on a touch screen; a swipe or a tap below
+       it turns the page, on the right or left half. */
+    down = plat_touch(&tx, &ty);
+    if (down && !touch_was) {
+        touch_x0 = tx;
+        touch_y0 = ty;
+    }
+    if (down)
+        touch_x = tx;
+    if (!down && touch_was) {
+        int dx = touch_x - touch_x0;
+        if (plat_touch_ui() && touch_y0 < STRIP + 10 && dx > -SWIPE && dx < SWIPE)
+            pressed |= PLAT_BTN_CIRCLE;
+        else
+            step = dx < -SWIPE ? 1 : dx > SWIPE ? -1 : touch_x0 >= PAGE_W / 2 ? 1 : -1;
+    }
+    touch_was = down;
     if (pressed & (PLAT_BTN_CIRCLE | PLAT_BTN_HELP | PLAT_BTN_START | PLAT_BTN_SELECT)) {
         open_ = 0;
         free(rgba);           /* 2 MB, only while the manual is open */
@@ -66,17 +99,6 @@ int manual_update(uint32_t pressed)
         step = 1;
     if (pressed & (PLAT_BTN_LEFT | PLAT_BTN_UP | PLAT_BTN_L))
         step = -1;
-    /* A swipe turns the page; a tap on the right or left half does too. */
-    down = plat_touch(&tx, &ty);
-    if (down && !touch_was)
-        touch_x0 = tx;
-    if (down)
-        touch_x = tx;
-    if (!down && touch_was) {
-        int dx = touch_x - touch_x0;
-        step = dx < -SWIPE ? 1 : dx > SWIPE ? -1 : touch_x0 >= PAGE_W / 2 ? 1 : -1;
-    }
-    touch_was = down;
     if (step && page + step >= first && page + step < MANUAL_PAGES) {
         page += step;
         show();
