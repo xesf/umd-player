@@ -50,7 +50,7 @@ On Android 8.0 and later, see [UMD Player on Android](docs/android.md): install 
 | Start | | Pause or play | |
 | Select | Show or hide the disc's name and resume point | Time bar (with disc menus: back to the library) | |
 
-The options panel's Screen sync row chooses what paces a movie. With Display, the default, pictures change on a steady beat of the screen's refreshes, and the sound plays up to 1% faster or slower to match (the screen and the disc rarely run at exactly the same rate). With Audio, the sound plays at its own speed and the pictures follow it, which on most screens holds a picture one refresh longer every few seconds. Display works where the app follows the screen's refreshes: on Android, macOS and Windows for now; elsewhere the player uses Audio.
+The options panel's Screen sync row chooses what paces a movie. With Display, the default, pictures change on a steady beat of the screen's refreshes, and the sound plays up to 1% faster or slower to match (the screen and the disc rarely run at exactly the same rate). With Audio, the sound plays at its own speed and the pictures follow it, which on most screens holds a picture one refresh longer every few seconds. Display works where the app follows the screen's refreshes: on Android, macOS, Windows and Linux (with access to `/dev/dri`); the Vita uses Audio for now.
 
 On the touch screen, a tap shows or hides the time bar; slide along it and lift your finger to jump there. On Android the bar also has an Options button, and a double tap goes 10 seconds back or forward; see [UMD Player on Android](docs/android.md).
 

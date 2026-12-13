@@ -10,6 +10,7 @@
 #include "../platform.h"
 #include "../soft/soft.h"
 #include "../../app/library.h"
+#include "linux.h"
 
 #include <X11/XKBlib.h>
 #include <X11/Xlib.h>
@@ -226,13 +227,6 @@ int plat_keyboard_ui(void)
 int plat_touch_ui(void)
 {
     return 0;
-}
-
-int plat_display_clock(uint64_t *count, double *period_us)
-{
-    (void)count;
-    (void)period_us;
-    return 0;                      /* the frame loop runs on a timer */
 }
 
 int plat_touch(int *x, int *y)
@@ -577,12 +571,15 @@ int main(int argc, char **argv)
     scan_pads();
     if (app_init(n, args) != 0)
         return 1;
+    vblank_open();
     while (!quit) {
         uint64_t start = now_us(), took;
         handle_events();
         poll_pads();
         if (quit || !app_frame())
             break;
+        if (vblank_wait() == 0)
+            continue;
         took = now_us() - start;
         if (took < 16667) {
             struct timespec ts = {0, (long)(16667 - took) * 1000};

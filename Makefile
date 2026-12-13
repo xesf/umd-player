@@ -56,7 +56,7 @@ ifeq ($(PLATFORM),macos)
   TARGET = $(BUILD)/umdplayer
 else ifeq ($(PLATFORM),linux)
   AT3P_CFLAGS += -Wno-overflow
-  PLAT = src/platform/posix/posix_sys.c src/platform/linux/linux_main.c src/platform/linux/linux_audio.c $(SOFT)
+  PLAT = src/platform/posix/posix_sys.c src/platform/linux/linux_main.c src/platform/linux/linux_audio.c src/platform/linux/linux_vblank.c $(SOFT)
   LIBS = -lX11 -lasound -lpthread -lm
   TARGET = $(BUILD)/umdplayer
 else ifeq ($(PLATFORM),windows)
