@@ -39,11 +39,32 @@ int plat_touch_ui(void)
     return 0;
 }
 
+/* The frame loop waits for each refresh (sceDisplayWaitVblankStart); the refresh count when the
+   running frame started (sceDisplayGetVcount, extended past its 32 bits) and the panel's rate
+   pace the movie for Screen sync. A frame that misses a refresh shows in the count. */
+static uint64_t vcount;
+static uint32_t vcount_last;
+static double vcount_period_us;
+
+static void read_vcount(void)
+{
+    uint32_t v = (uint32_t)sceDisplayGetVcount();
+    if (vcount_period_us <= 0) {
+        float hz = 0;
+        vcount_period_us = sceDisplayGetRefreshRate(&hz) == 0 && hz > 30 && hz < 130 ? 1e6 / hz : 1e6 / 59.94;
+        vcount_last = v;
+    }
+    vcount += (uint32_t)(v - vcount_last);
+    vcount_last = v;
+}
+
 int plat_display_clock(uint64_t *count, double *period_us)
 {
-    (void)count;
-    (void)period_us;
-    return 0;                      /* the frame loop runs on a timer */
+    if (vcount_period_us <= 0)
+        return 0;
+    *count = vcount;
+    *period_us = vcount_period_us;
+    return 1;
 }
 
 int plat_touch(int *x, int *y)
@@ -113,6 +134,7 @@ int main(int argc, char **argv)
         do {
             held = read_buttons();
             sceDisplayWaitVblankStart();
+            read_vcount();
         } while (app_frame());
         app_shutdown();
     }
