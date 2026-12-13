@@ -119,8 +119,18 @@ int osd_visible(const osd_view *v)
     return v->menu_open || v->toast[0] || v->show_bar || v->show_status || v->show_options;
 }
 
-/* A menu row's height, and its icons' scale. */
-static int row_h(const osd_view *v) { return v->compact ? ROW_H_COMPACT : ROW_H; }
+/* A menu row's height. The taller rows for a finger shrink, down to 36, so a panel of many
+   rows stays between the clock box at the top and the time bar (OSD_FIT pixels). */
+#define OSD_FIT 390
+static int row_h(const osd_view *v)
+{
+    int fixed = PAD + LINE + (v->subheader[0] ? 14 : 0) + PAD + PAD + 2 * 20 + PAD, rh;
+
+    if (v->compact)
+        return ROW_H_COMPACT;
+    rh = v->row_count > 0 ? (OSD_FIT - fixed) / v->row_count : ROW_H;
+    return rh > ROW_H ? ROW_H : rh < 36 ? 36 : rh;
+}
 
 /* The panel's box on a cw x ch layer, and where its rows start. */
 static void menu_box(const osd_view *v, int cw, int ch, int *x, int *y, int *pw, int *h, int *rows_y)

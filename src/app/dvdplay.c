@@ -23,6 +23,7 @@
 #include "osd.h"
 #include "resume.h"
 #include "screen.h"
+#include "volume.h"
 #include "settings.h"
 
 #define PCM_FRAMES   (48000 * 2)        /* 2 s of decoded sound */
@@ -138,7 +139,7 @@ typedef struct sub_unit {
     uint8_t data[];
 } sub_unit;
 
-enum { ROW_AUDIO, ROW_SUBTITLES, ROW_ANGLE, ROW_SCREEN, ROW_CHAPTER, MENU_ROWS };   /* Angle only for titles with several */
+enum { ROW_AUDIO, ROW_VOLUME, ROW_SUBTITLES, ROW_ANGLE, ROW_SCREEN, ROW_CHAPTER, MENU_ROWS };   /* Angle only for titles with several */
 
 typedef struct es_pkt {
     struct es_pkt *next;
@@ -991,6 +992,7 @@ static void audio_fill(void *user, int16_t *out, int frames)
     plat_cond_broadcast(p->cond);
     plat_mutex_unlock(p->lock);
     memset(out + n * 2, 0, (size_t)(frames - n) * 4);
+    volume_apply(out, frames);
 }
 
 /* ---- main thread ---- */
@@ -1279,6 +1281,10 @@ static void menu_input(dvdplay *p, uint32_t pressed)
             if (allowed(p, DVD_UOP_SUBP_CHANGE))
                 cycle_subtitles(p, dir);
             break;
+        case ROW_VOLUME:
+            settings_get()->volume_boost = (settings_get()->volume_boost + VOLUME_BOOSTS + dir) % VOLUME_BOOSTS;
+            settings_save();            /* for every disc, kept */
+            break;
         case ROW_ANGLE: cycle_angle(p, dir); break;
         case ROW_SCREEN:
             p->mode = (screen_mode)((p->mode + SCREEN_MODES + dir) % SCREEN_MODES);
@@ -1325,6 +1331,9 @@ static int update_osd(dvdplay *p)
         snprintf(v.header, sizeof v.header, "SETTINGS");
         snprintf(v.cross_hint, sizeof v.cross_hint, "Go to chapter");
         v.rows[ROW_AUDIO].icon = ICON_AUDIO;
+        v.rows[ROW_VOLUME].icon = ICON_AUDIO;
+        snprintf(v.rows[ROW_VOLUME].label, sizeof v.rows[0].label, "Volume boost");
+        snprintf(v.rows[ROW_VOLUME].value, sizeof v.rows[0].value, "%s", volume_boost_name(settings_get()->volume_boost));
         v.rows[ROW_SUBTITLES].icon = ICON_SUBTITLES;
         v.rows[ROW_ANGLE].icon = ICON_SCREEN;
         v.rows[ROW_SCREEN].icon = ICON_SCREEN;

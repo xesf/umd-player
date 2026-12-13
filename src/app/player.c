@@ -17,6 +17,7 @@
 #include "../platform/platform.h"
 #include "osd.h"
 #include "resume.h"
+#include "volume.h"
 #include "settings.h"
 #include "screen.h"
 #include "sfx.h"
@@ -48,7 +49,7 @@
 #define TOAST_US      2500000
 #define SCRUB_DELAY   400000             /* us left or right is held before scrubbing starts */
 #define DETECT_US     5000000            /* border detection interval */
-#define MENU_ROWS     6
+#define MENU_ROWS     7
 #define CATCH_UP      5400               /* 90 kHz: a picture this late is still shown, not dropped (60 ms) */
 #define LATE_TICKS    4050               /* a picture shown this late counts as running late (45 ms) */
 #define CALM_US       30000000           /* clean playback before going back to the lower CPU speed */
@@ -56,7 +57,7 @@
 #define MIN_TITLE     (60 * 90000)       /* L and R skip shorter titles: menus, logos, warnings */
 #define RESUME_TAIL   (30 * 90000)       /* within 30 s of the end, start over next time */
 #define PTS_REORDER   90000              /* the reader stops this far past a title's end */
-enum { ROW_AUDIO, ROW_SUBTITLES, ROW_SCREEN, ROW_SCANLINES, ROW_SYNC, ROW_CHAPTER };
+enum { ROW_AUDIO, ROW_VOLUME, ROW_SUBTITLES, ROW_SCREEN, ROW_SCANLINES, ROW_SYNC, ROW_CHAPTER };
 
 enum { AU_PENDING, AU_READY, AU_DROP };
 
@@ -683,6 +684,7 @@ static void audio_fill(void *user, int16_t *out, int frames)
     plat_cond_broadcast(p->cond);
     plat_mutex_unlock(p->lock);
     memset(out + n * 2, 0, (size_t)(frames - n) * 4);
+    volume_apply(out, frames);
     sfx_mix(out, frames);         /* the menus' sound effects over the title's sound */
 }
 
@@ -1322,6 +1324,10 @@ static void build_osd(player *p, osd_view *v)
         snprintf(v->cross_hint, sizeof(v->cross_hint), "Go to chapter");
         v->menu_row = p->menu_row;
         v->rows[ROW_AUDIO].icon = ICON_AUDIO;
+        v->rows[ROW_VOLUME].icon = ICON_AUDIO;
+        snprintf(v->rows[ROW_VOLUME].label, sizeof(v->rows[0].label), "Volume boost");
+        snprintf(v->rows[ROW_VOLUME].value, sizeof(v->rows[0].value), "%s",
+                 volume_boost_name(settings_get()->volume_boost));
         v->rows[ROW_SUBTITLES].icon = ICON_SUBTITLES;
         v->rows[ROW_SCREEN].icon = ICON_SCREEN;
         v->rows[ROW_SCANLINES].icon = ICON_SCREEN;
@@ -1592,6 +1598,10 @@ static void menu_input(player *p, uint32_t pressed)
         case ROW_AUDIO: cycle_audio(p, dir); break;
         case ROW_SUBTITLES: cycle_subtitles(p, dir); break;
         case ROW_SCREEN: cycle_screen(p, dir); break;
+        case ROW_VOLUME:
+            settings_get()->volume_boost = (settings_get()->volume_boost + VOLUME_BOOSTS + dir) % VOLUME_BOOSTS;
+            settings_save();                  /* for every disc, kept */
+            break;
         case ROW_SCANLINES:
             settings_get()->scanlines = !settings_get()->scanlines;   /* for every disc, kept */
             settings_save();

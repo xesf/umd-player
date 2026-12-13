@@ -193,8 +193,8 @@ def main():
     p = Page(base, 6, 'Time bar and options')
     put_half(p.c, os.path.join(shots, 'player-options.png'), W - LEFT - 480, p.y)
     p.para('The time bar shows the disc, the position and the length.', chars=25)
-    p.para('The options panel (Triangle) changes audio and subtitles while the movie plays, the '
-           'screen mode, scanlines and the chapter.', chars=25)
+    p.para('The options panel (Triangle) changes audio, volume boost (for quiet discs) and '
+           'subtitles while the movie plays, the screen mode, scanlines and the chapter.', chars=24)
     p.y = max(p.y, BAND + 74 + 272 + 16)
     p.para('Up/Down: row. Left/Right: change. Cross on Chapter: go there. Circle: close. Screen '
            'sync: Display paces by the screen, Audio by the sound.')

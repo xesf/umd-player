@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Volume boost, a new row in the options panel during a movie, for discs mixed quietly: +1, +2 and +3 make the sound 3, 6 and 9 dB louder, and a limiter keeps loud moments under full scale, so speech gets louder without the loud scenes distorting. It is kept for every disc, and works on UMDs and DVDs. Requested in issue #3.
+- On touch screens, the rows of a long panel are a little shorter, so the options panel stays between the clock and the time bar.
+
 ## v1.2.0 (2026-12-13)
 
 - Screen sync, a new row in the options panel during a movie: with Display (the default) the screen's refreshes pace the movie, so its pictures change on a steady beat, and the sound is stretched by the small difference between the screen's rate and the disc's (0.35% on a 60.17 Hz handheld screen). Before, a picture stayed on screen one refresh longer every few seconds. With Audio, the sound paces the movie as before. Display works on every platform.

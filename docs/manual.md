@@ -114,7 +114,9 @@ The time bar shows the disc's name, the position and the length. It appears when
 
 ![The options panel](manual/player-options.png)
 
-The options panel (△) changes the audio and subtitle tracks while the movie plays, the screen mode, scanlines (thin dark lines across the picture, like an old TV; off by default, and kept for every disc), Screen sync, and the chapter. It also shows the date, time and battery. Use Up and Down to choose a row and Left and Right to change it. On the chapter row, ✕ jumps to the chosen chapter. ○ or △ closes the panel.
+The options panel (△) changes the audio and subtitle tracks while the movie plays, the volume boost, the screen mode, scanlines (thin dark lines across the picture, like an old TV; off by default, and kept for every disc), Screen sync, and the chapter. It also shows the date, time and battery. Use Up and Down to choose a row and Left and Right to change it. On the chapter row, ✕ jumps to the chosen chapter. ○ or △ closes the panel.
+
+Volume boost makes a quiet disc louder: +1, +2 and +3 are 3, 6 and 9 dB louder. A limiter keeps the loud moments under full scale, so quiet speech gets louder while explosions do not distort. It is kept for every disc, and works on DVDs too.
 
 Screen sync chooses what paces the movie, and is kept for every disc:
 

@@ -80,6 +80,7 @@ add_executable(umdplayer
   src/core/jpeg.c
   src/app/backdrop_png.c
   src/app/manual.c
+  src/app/volume.c
   src/app/manual_png.c
   src/app/resume.c
   src/core/disc_image.c
