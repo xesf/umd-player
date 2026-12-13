@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Android: the picture changes on the screen's refresh beats, so 24 and 30 frames a second look even instead of uneven. The video decodes on its own thread, a new picture is scaled on four threads, and pictures are decoded straight into the window's RGBA order, so the frame loop no longer misses a refresh when a picture takes long.
+- Android: the picture changes on the screen's refresh beats, so 24 and 30 frames a second look even instead of uneven. The video decodes on its own thread, a new picture is scaled on as many threads as the phone has cores (up to 8), and pictures are decoded straight into the window's RGBA order, so the frame loop no longer misses a refresh when a picture takes long.
 - Android: touch controls work in the settings and during a movie. A tap on Settings opens the library's settings; in them (and in a movie's options panel) a tap chooses a row, a tap on the value changes it, and a tap outside closes the panel. During a movie there is an Options button, a tap on the pause icon pauses, and a double tap goes 10 seconds back or forward, or pauses in the middle. The settings rows are taller on Android, to fit a finger.
 
 ## v1.1.0 (2026-12-12)
