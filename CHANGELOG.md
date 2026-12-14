@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.2 (2026-12-14)
+
+- Windows: in a large or full-screen window the top of the picture could show the next picture over the old one, like tearing, and the movie could stutter. The picture is now copied to the window just after the desktop compositor has read it, so the copy has a whole refresh to finish. On screens over 90 Hz the frame loop waits until the refresh it aims for, so a frame that takes long no longer puts the next one late.
+- Windows and Linux: a new picture is scaled on as many threads as the CPU has cores (up to 8), as on Android, so a full-screen picture takes about half the time.
+
 ## v1.2.1 (2026-12-13)
 
 - Volume boost, a new row in the options panel during a movie, for discs mixed quietly: +1, +2 and +3 make the sound 3, 6 and 9 dB louder, and a limiter keeps loud moments under full scale, so speech gets louder without the loud scenes distorting. It is kept for every disc, and works on UMDs and DVDs. Requested in issue #3.
