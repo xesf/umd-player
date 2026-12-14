@@ -116,8 +116,14 @@ int plat_touch_ui(void)
 
 /* The frame loop waits for the desktop compositor's next refresh (DwmFlush), and reads its
    refresh count and period (DwmGetCompositionTimingInfo). dwmapi.dll is loaded when the app
-   starts, so nothing more is linked. On a screen over 90 Hz the loop waits 2 or 3 refreshes.
-   Where DWM returns at once (no composition, the window minimized), that frame sleeps to 1/60 s. */
+   starts, so nothing more is linked. On a screen over 90 Hz the loop waits 2 or 3 refreshes,
+   counted from the refresh the frame started in: a frame that ran over one refresh then still
+   keeps the cadence. Where DWM returns at once (no composition, the window minimized), that
+   frame sleeps to 1/60 s.
+   The picture drawn in a frame is copied to the window after the wait, just after the
+   compositor has read the window: a copy just before the wait could still be under way when
+   it read the window (a full-screen copy can take most of a refresh), and the top of the
+   window then showed the new picture over the old one. */
 typedef HRESULT(WINAPI *dwm_flush_fn)(void);
 typedef HRESULT(WINAPI *dwm_timing_fn)(HWND, DWM_TIMING_INFO *);
 static dwm_flush_fn dwm_flush;
@@ -135,17 +141,22 @@ static void load_dwm(void)
     dwm_timing = (dwm_timing_fn)(void (*)(void))GetProcAddress(m, "DwmGetCompositionTimingInfo");
 }
 
+static int dwm_info(DWM_TIMING_INFO *t)
+{
+    if (!dwm_timing)
+        return 0;
+    memset(t, 0, sizeof(*t));
+    t->cbSize = sizeof(*t);
+    return SUCCEEDED(dwm_timing(NULL, t)) && t->qpcRefreshPeriod;
+}
+
 /* The refresh count and period now; 0 when DWM cannot tell. */
 static int dwm_refresh(void)
 {
     DWM_TIMING_INFO t;
     LARGE_INTEGER f;
 
-    if (!dwm_timing)
-        return 0;
-    memset(&t, 0, sizeof(t));
-    t.cbSize = sizeof(t);
-    if (FAILED(dwm_timing(NULL, &t)) || !QueryPerformanceFrequency(&f) || !t.qpcRefreshPeriod)
+    if (!dwm_info(&t) || !QueryPerformanceFrequency(&f))
         return 0;
     frame_refresh = t.cRefresh;
     refresh_us = (double)t.qpcRefreshPeriod * 1e6 / (double)f.QuadPart;
@@ -216,6 +227,19 @@ static void blit(HDC dc)
 {
     if (dib)
         BitBlt(dc, 0, 0, win_w, win_h, mem_dc, 0, 0, SRCCOPY);
+}
+
+static int blit_pending;           /* plat_present drew a picture the window has not been given */
+
+static void blit_window(void)
+{
+    HDC dc;
+    if (!blit_pending)
+        return;
+    blit_pending = 0;
+    dc = GetDC(hwnd);
+    blit(dc);
+    ReleaseDC(hwnd, dc);
 }
 
 static void set_fullscreen(int on)
@@ -325,16 +349,14 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+/* Draws into the window's buffer; the main loop copies it to the window after the wait. */
 void plat_present(plat_frame *frame, const plat_present_info *info)
 {
-    HDC dc;
     if (!pixels)
         return;
+    GdiFlush();                    /* GDI done with the buffer before it is written */
     soft_compose(pixels, win_w, win_h, win_w * 4, frame, info);
-    GdiFlush();
-    dc = GetDC(hwnd);
-    blit(dc);
-    ReleaseDC(hwnd, dc);
+    blit_pending = 1;
 }
 
 int plat_draws_sprites(void) { return 0; }
@@ -489,17 +511,25 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         if (quit || !app_frame())
             break;
         if (dwm_flush) {
-            for (int i = 0; i < refresh_div; i++)
+            /* to the refresh refresh_div after the one the frame started in */
+            uint64_t target = frame_refresh + (uint64_t)refresh_div;
+            DWM_TIMING_INFO t;
+            for (int i = 0; i <= refresh_div; i++) {
                 dwm_flush();
+                if (refresh_div == 1 || !dwm_info(&t) || t.cRefresh >= target)
+                    break;
+            }
             /* the frame and the wait under 60% of a refresh: DwmFlush returned at once, the
                compositor is not running for this window */
             dwm_waited = refresh_us > 0 && (double)(plat_time_us() - start) >= refresh_us * refresh_div * 0.6;
+            blit_window();
             if (dwm_waited)
                 continue;
         }
         took = plat_time_us() - start;
         if (took < 16000)
             Sleep((DWORD)((16667 - took) / 1000));
+        blit_window();
     }
     app_shutdown();
     timeEndPeriod(1);

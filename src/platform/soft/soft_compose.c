@@ -25,14 +25,30 @@ static box to_box(plat_rect r, int w, int h)
 
 /* The video: the source rectangle scaled into the box, bilinear. Each source row is
    interpolated across once (rows[]), then output rows blend two of those. The box's rows are
-   split into bands, each drawn on its own thread where the platform allows it
-   (PLAT_VIDEO_ASYNC): scaling a picture is the longest part of a frame. */
-#ifdef PLAT_VIDEO_ASYNC
-#include <unistd.h>
-#define VBANDS 8                   /* at most; as many as the CPU has cores */
+   split into bands, each drawn on its own thread: scaling a picture is the longest part of a
+   frame, and a full-screen window on a 4K screen has 8 times the pixels of the Vita's. */
+#ifdef _WIN32
+#include <windows.h>
 #else
-#define VBANDS 1
+#include <unistd.h>
 #endif
+#define VBANDS 8                   /* at most; as many as the CPU has cores */
+
+static int cpu_cores(void)
+{
+    static int cores;
+    if (!cores) {
+#ifdef _WIN32
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        long n = (long)si.dwNumberOfProcessors;
+#else
+        long n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+        cores = n < 1 ? 1 : n > VBANDS ? VBANDS : (int)n;
+    }
+    return cores;
+}
 
 static int col_off[MAX_W], col_w[MAX_W];
 static uint16_t band_rows[VBANDS][2][MAX_W * 3];   /* source rows interpolated across, 8.8 fixed point */
@@ -121,19 +137,9 @@ static void draw_video(uint8_t *out, int w, int h, int stride, const plat_frame 
     }
     y0 = b.y0 < 0 ? 0 : b.y0;
     y1 = b.y1 < h ? b.y1 : h;
-    bands = 1;
-#ifdef PLAT_VIDEO_ASYNC
-    {
-        /* 8 bands drew a picture in three quarters of the time 4 took on an 8-core phone */
-        static int cores;
-        if (!cores) {
-            long n = sysconf(_SC_NPROCESSORS_ONLN);
-            cores = n < 1 ? 1 : n > VBANDS ? VBANDS : (int)n;
-        }
-        if (y1 - y0 >= 120)                    /* a small picture is not worth the threads */
-            bands = cores;
-    }
-#endif
+    /* 8 bands drew a picture in three quarters of the time 4 took on an 8-core phone; a small
+       picture is not worth the threads */
+    bands = y1 - y0 >= 120 ? cpu_cores() : 1;
     for (int k = 0; k < bands; k++) {
         job[k] = (video_band){out, h, stride, f, b, sx0, sy0, sh, x0, n,
                               y0 + (y1 - y0) * k / bands, y0 + (y1 - y0) * (k + 1) / bands, k, stepy};
