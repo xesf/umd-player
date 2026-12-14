@@ -245,6 +245,7 @@ Check: the `.vpk` installs with VitaShell. All Phase 3, 4, and 5 checks pass on 
   - A small cover index in this repo, keyed by the disc ID from `UMD_DATA.BIN`, with images hosted on GitHub. It works offline once cached and needs no API key.
   - TMDB, searched by the title from `PARAM.SFO`. It has better data, but it needs an API key and its terms apply.
 - `.cso` and `.zso` dumps: done. See [formats/compressed-iso.md](formats/compressed-iso.md).
+- Playback speed and a PSP-like options panel: planned. See [TODO.md](../TODO.md).
 
 ## How we work
 
