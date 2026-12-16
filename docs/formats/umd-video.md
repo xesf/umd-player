@@ -164,11 +164,11 @@ Each seek entry is 10 bytes:
 
 | Offset | Size | Field |
 |---|---|---|
-| `0x00` | 2 | Flags. The top byte is `0xC0`; the low byte varies and is unknown. |
+| `0x00` | 2 | Flags. Video: `0xC0` in the top byte, and in the low byte twice the pack offset where the GOP's fourth reference picture ends (see below). Subtitles: `0x0000`. |
 | `0x02` | 4 | Time |
 | `0x06` | 4 | Sector in the `.MPS` file (2048-byte units) |
 
-For the video map, every entry points to a pack header, and there is exactly one entry for each GOP: the pack with the GOP's `0xBF` packet (verified: 13 of 13 entries on *Constantine* clip 00002). The low byte of the flags varies from 0x00 to about 0x80 and is not the GOP's picture count, its length in packs, or its I picture's size (unknown). The first video packet after it has the same PTS as the entry and starts with an SPS, so the decoder can start there. `umdinfo -v` checked all 23,239 entries on the 5 discs with no failures. Entries are about 1.0 to 2.5 s apart, one per GOP.
+For the video map, every entry points to a pack header, and there is exactly one entry for each GOP: the pack with the GOP's `0xBF` packet (verified: 13 of 13 entries on *Constantine* clip 00002). The low byte of the flags is twice the fourth value of the GOP's navigation packet (the pack where its fourth reference picture ends): the size in KB from the start of the GOP to the end of its first four reference pictures. Verified on all 23 GOPs of *Constantine* clip 00002 (field coded) and the first 12 of clip 00001 (film). The first video packet after it has the same PTS as the entry and starts with an SPS, so the decoder can start there. `umdinfo -v` checked all 23,239 entries on the 5 discs with no failures. Entries are about 1.0 to 2.5 s apart, one per GOP.
 
 ## `.MPS` streams
 
@@ -195,6 +195,8 @@ PES packets:
 | Audio, every packet | PTS (length 5); the first packet of each track in a GOP adds a PES extension (length 8) | substream ID, `00`, 2-byte offset of the first frame |
 | Subtitle, first packet of a unit | PTS (length 8 with the extension, which every such packet seen has) | substream ID, `00 00 00` |
 | Subtitle, later packets | none (length 0) | substream ID, `00` |
+
+Video packets get a PTS and DTS at the first packet of the GOP, then at the next packet where an access unit starts once about 0.5 s has passed since the last one (measured gaps 0.5 to 0.6 s). The DTS is left out when it equals the PTS. When a pack has less than 6 bytes left, too few for a padding packet, the PES header is lengthened with stuffing bytes instead (header data lengths 1 and 6 seen).
 
 The PES extension is 3 bytes: `1E` (P-STD buffer flag), then the P-STD buffer field: `65 C2` for video (1474 KB), `60 08` for audio (8 KB), `60 80` for subtitles (128 KB). The PES header's first flags byte is always `0x80`.
 
