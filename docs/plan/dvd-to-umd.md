@@ -277,6 +277,24 @@ Also answer three questions that change the tool's output, on the Vita:
 
 This phase removes most of the format risk while the input is known to be valid.
 
+#### Results (2026-12-16)
+
+`tools/umdremux` muxes the demuxed streams again with `umd_mux.c`. With `-o` it also writes the `.CLP` files and the whole ISO with `umd_write.c` and `iso_write.c`. Verified on the host:
+
+- **Streams.** On all 146 clips with streams on the 9 test discs, every access unit, audio frame, and subtitle unit comes back byte-identical, with the same time stamps, and no packet is late. The pack count is within 0.01 % of the original. The leads match the discs: video at most 1.000 s ahead of its decode time, audio 0.427 s, subtitles 1.000 s.
+- **Files.** `PLAYLIST.UMD`, every `.CLP`, `PARAM.SFO`, and `UMD_DATA.BIN` rebuild byte for byte from their parsed fields on all 9 discs (`tools/writetest`).
+- **Image** (*Speed*). `umdinfo -v` passes on all 5699 seek points. The titles, chapters, and streams match the original. macOS mounts the image. `menutest -d` gives the same 77-line menu flow.
+
+Test images for the Vita, written to `umd/` (not in git):
+
+| Image | Checks |
+| --- | --- |
+| `dvd2umd-test1 Speed remux.iso` | The remux plays in umdplayer and in Adrenaline, with menus |
+| `dvd2umd-test2 Speed no menus, big icon, 2.5 GB.iso` | Without `RESOURCE`: umdplayer plays the main title, Adrenaline starts it. A 288x160 `ICON0.PNG` in the XMB. A 2.5 GB image loads |
+| `dvd2umd-test3 Speed atracdenc audio.iso` | Phase 2: the English track is atracdenc at 688 bytes. Sound plays in both players, in sync |
+
+Still to check: the three images on the Vita.
+
 ### Phase 2: ATRAC3plus encoding
 
 Encode a 48 kHz WAV with atracdenc and wrap the frames in UMD audio packets. Decode them with our decoder and with FFmpeg.
@@ -292,7 +310,9 @@ atracdenc (commit `cb17070`, built on macOS arm64 with libsndfile) writes ATRAC3
 - **Quality**, as waveform SNR against the 48 kHz input (block median): 21.9 dB at 688 bytes, 19.0 dB at 512 bytes, 31.8 dB at 2048 bytes. For scale, on the same minute FFmpeg's AAC at 128 kbit/s gives 26.3 dB and its MPEG-1 Layer II at 128 kbit/s 20.4 dB. Labelling 48 kHz as 44.1 kHz costs nothing measurable: a real 44.1 kHz encode at 688 bytes gives 21.2 dB. Waveform SNR undervalues a codec with tonal (GHA) coding, so a listening test on the Vita decides; until then the tool uses 688 bytes (129 kbit/s) only.
 - **Speed.** 60 s of stereo encodes in 2.2 s on one core of an Apple silicon Mac, about 27 times real time.
 
-Still to check: the remux with this audio in Adrenaline (needs Phase 1), and the listening test. The patch should go upstream (ask the maintainer first).
+- **Alignment.** The tool adds 1680 samples of silence before the input and drops the first 3 frames: 4464 + 1680 = 3 x 2048, so the first frame kept starts at the first input sample. Verified on 60 s of *Speed*: delay 0 samples. Without the silence (dropping 2 frames, as `umdremux --audio` does), the sound is 368 samples (7.7 ms) late.
+
+Still to check: the remux with this audio in Adrenaline (`dvd2umd-test3`, see Phase 1), and the listening test. The patch should go upstream (ask the maintainer first).
 
 ### Phase 3: H.264 encoding
 
