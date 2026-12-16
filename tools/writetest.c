@@ -2,7 +2,7 @@
    the writers can make is parsed with the player's readers, written again from the parsed
    fields, and compared byte for byte with the original.
    writetest <iso>...      prints one line per disc; exit 1 if any file differs
-   Files checked: every .CLP file in CLIPINF, and PLAYLIST.UMD. */
+   Files checked: every .CLP file in CLIPINF, PLAYLIST.UMD, PARAM.SFO and UMD_DATA.BIN. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +11,7 @@
 #include "../src/core/iso9660.h"
 #include "../src/core/umd_write.h"
 #include "../src/core/umdv.h"
+#include "../src/core/sfo.h"
 
 static uint8_t *read_file(iso_volume *v, const char *path, uint32_t *size)
 {
@@ -138,6 +139,70 @@ static int check_playlist(const uint8_t *orig, uint32_t size)
     return rc;
 }
 
+/* Rebuilds PARAM.SFO from its keys as sfo.c reads them. */
+typedef struct sfo_ctx {
+    umd_sfo_key keys[8];
+    char text[8][256];
+    int count;
+} sfo_ctx;
+
+static void sfo_key(void *user, const char *key, uint16_t fmt, const uint8_t *data, uint32_t len)
+{
+    sfo_ctx *c = user;
+    umd_sfo_key *k = &c->keys[c->count];
+    (void)len;
+    if (c->count >= 8)
+        return;
+    k->key = key;
+    if (fmt == SFO_FMT_U32) {
+        k->num = (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
+    } else {
+        snprintf(c->text[c->count], sizeof(c->text[0]), "%.*s", (int)len, (const char *)data);
+        k->str = c->text[c->count];
+    }
+    c->count++;
+}
+
+static int check_sfo(const uint8_t *orig, uint32_t size)
+{
+    sfo_ctx c = {0};
+    uint32_t out_size;
+    uint8_t *out;
+    int d, rc = 0;
+
+    sfo_each(orig, size, sfo_key, &c);
+    for (int i = 0; i < c.count; i++) {      /* the slot size is not passed to the callback */
+        const uint8_t *e = orig + 20 + 16 * i;
+        c.keys[i].max = (uint32_t)e[8] | (uint32_t)e[9] << 8;
+    }
+    out = umd_write_sfo(c.keys, c.count, &out_size);
+    if (!out || (d = first_diff(out, out_size, orig, size)) >= 0) {
+        printf("  PARAM.SFO: differs at byte 0x%x (%u bytes written, %u original)\n", out ? d : 0, out_size, size);
+        rc = 1;
+    }
+    free(out);
+    return rc;
+}
+
+/* Rebuilds UMD_DATA.BIN from its first two fields, the short title without its padding. */
+static int check_umd_data(const uint8_t *orig, uint32_t size)
+{
+    char title[48], id[48];
+    uint8_t out[UMD_DATA_SIZE];
+    int d;
+    if (size != UMD_DATA_SIZE || sscanf((const char *)orig, "%47[^|]|%47[^|]", title, id) != 2) {
+        printf("  UMD_DATA.BIN: not the usual 48-byte form\n");
+        return 1;
+    }
+    for (size_t n = strlen(title); n > 0 && title[n - 1] == ' '; n--)
+        title[n - 1] = 0;
+    if (umd_write_umd_data(title, id, out) < 0 || (d = first_diff(out, UMD_DATA_SIZE, orig, size)) >= 0) {
+        printf("  UMD_DATA.BIN: differs\n");
+        return 1;
+    }
+    return 0;
+}
+
 typedef struct walk_ctx {
     iso_volume *vol;
     int files, bad;
@@ -192,8 +257,20 @@ int main(int argc, char **argv)
                 free(buf);
             }
             w.bad += bad_pl;
-            printf("%s  %s: %d .CLP files, PLAYLIST.UMD %s, %d differ\n", w.bad ? "FAIL" : "ok  ", name, w.files,
-                   bad_pl ? "differs" : "same", w.bad);
+            if ((buf = read_file(&vol, "UMD_VIDEO/PARAM.SFO", &size)) != NULL) {
+                w.bad += check_sfo(buf, size);
+                free(buf);
+            } else {
+                w.bad++;
+            }
+            if ((buf = read_file(&vol, "UMD_DATA.BIN", &size)) != NULL) {
+                w.bad += check_umd_data(buf, size);
+                free(buf);
+            } else {
+                w.bad++;
+            }
+            printf("%s  %s: %d .CLP files, PLAYLIST.UMD, PARAM.SFO and UMD_DATA.BIN; %d differ\n", w.bad ? "FAIL" : "ok  ",
+                   name, w.files, w.bad);
         }
         fail |= w.bad != 0;
         host_source_close(&src);

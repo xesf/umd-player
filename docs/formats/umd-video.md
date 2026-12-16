@@ -42,7 +42,9 @@ UMD_VIDEO/
   RESOURCE/LLNNNNNN.RCO   menus, one file per language and page
 ```
 
-`UMD_DATA.BIN` holds fields separated by `|`, for example `Rhyme and Reason|BEE8DFB7DE|0002|V`. The first field is a short title and the last is `V` for video. The disc ID field is empty on *Zathura*.
+`UMD_DATA.BIN` holds fields separated by `|`, for example `Rhyme and Reason|BEE8DFB7DE|0002|V`. The first field is a short title and the last is `V` for video. The disc ID field is empty on *Zathura*. The file is 48 bytes: the text (34 characters on the 9 discs checked, where the short title is padded with spaces so that it and the hex disc ID take 26), zero bytes, and a `|` as the last byte. Newer discs use a 10-character title and a 16-digit ID, for example `SPEED     |6A23D3868CE63512|0002|V`.
+
+`PARAM.SFO` holds `PARENTAL_LEVEL` (a number) and `TITLE` (a 128-byte slot), and on some discs `PSP_SYSTEM_VER` (an 8-byte slot, `3.03` on *The Spirit*). It carries no disc ID.
 
 Use `TITLE` from `UMD_VIDEO/PARAM.SFO` as the movie name. The name in `PLAYLIST.UMD` is an authoring name such as `UMDV-SAMPLE`.
 

@@ -145,7 +145,7 @@ These choices come from how umdplayer plays a UMD on the Vita. Each one also wor
 | Loudness | The AC-3 dialogue normalisation applied, then a gain to the average loudness of the commercial UMDs (measured in Phase 0) | DVD tracks downmixed from 5.1 are quieter than commercial UMDs, and the Vita speaker is weak. The player's volume boost stays a last resort. |
 | Dynamic range | Optional `--drc light` (AC-3 dynamic range control, `ac3dec_set_drc`) | Quiet dialogue and loud effects are hard to balance on a handheld. Off by default, because it changes the mix. |
 | Library | `ICON0.PNG` and `PIC1.PNG` from `--cover`, or by default from a frame of the main title (the same frame `dvdplay_cover` picks), and `--title` for the name | The library draws the selected disc's icon at 288x160 and `PIC1` at 960x544, 2x their PSP sizes. Phase 1 tests whether Adrenaline and a PSP accept a 288x160 `ICON0`; if they do, the tool writes that size. |
-| Disc ID | A unique ID in `UMD_DATA.BIN` and `PARAM.SFO`, made from a hash of the DVD's IFO files | Adrenaline and the PSP probably keep the resume position by disc ID (guess, checked in Phase 5), so two converted films with one ID would share it. umdplayer keys resume by file name (verified, `library.c`). |
+| Disc ID | A unique ID in `UMD_DATA.BIN` (`PARAM.SFO` has no ID field: only `PARENTAL_LEVEL` and `TITLE`), made from a hash of the DVD's IFO files | Adrenaline and the PSP probably keep the resume position by disc ID (guess, checked in Phase 5), so two converted films with one ID would share it. umdplayer keys resume by file name (verified, `library.c`). |
 | Without a menu | The main title plays when the ISO opens, and L/R, ↑/↓ and the options panel (audio, subtitles, chapter) give the rest | umdplayer falls back to its own player when a disc has no `RESOURCE` menu (guess, check in Phase 1). Phase 8's menu is for Adrenaline and the PSP more than for umdplayer. |
 
 ## Video conversion
@@ -244,7 +244,7 @@ What we must find out before the muxer is written (Phase 0):
 
 For each unknown field, the writer uses the value found on most discs. The research results go into [../formats/umd-video.md](../formats/umd-video.md).
 
-`UMD_DATA.BIN` gets the short title, a unique disc ID (see [The Vita experience](#the-vita-experience)), the third field as on most discs (Phase 0), and `V`. `PARAM.SFO` gets the same ID.
+`UMD_DATA.BIN` gets the short title, a unique disc ID (see [The Vita experience](#the-vita-experience)), `0002` and `V`, in the 48-byte form of the discs. `PARAM.SFO` gets `TITLE` and `PARENTAL_LEVEL`; it has no disc ID. All three writers rebuild the files of the 9 test discs byte for byte (`tools/writetest`).
 
 The ISO writer places files in the order that the discs use and starts each file on a sector boundary. The `.MPS` file is contiguous. It writes `UMD_DATA.BIN` and `UMD_VIDEO/` only: no `PSP_GAME/`, `ICON1.PMF`, or `SND0.AT3`. Phase 1 checks that a disc without them plays. Phase 0 checks the volume descriptor fields of the test discs (volume ID, dates, path tables) so that the writer can copy them.
 

@@ -1,11 +1,14 @@
 /* Writers for the UMD Video navigation files. See umd_write.h. */
 #include "umd_write.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
 static void put32(uint8_t *p, uint32_t v) { put16(p, v >> 16); put16(p + 2, v); }
+static void le16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void le32(uint8_t *p, uint32_t v) { le16(p, v); le16(p + 2, v >> 16); }
 static void put48(uint8_t *p, uint64_t v) { put16(p, (uint32_t)(v >> 32)); put32(p + 2, (uint32_t)v); }
 
 #define CLP_STREAMS  0x30
@@ -158,4 +161,70 @@ uint8_t *umd_write_playlist(const char *name, const umd_pl_title *titles, int ti
     }
     *size = total;
     return b;
+}
+
+/* ---- PARAM.SFO ---- */
+
+uint8_t *umd_write_sfo(const umd_sfo_key *keys, int count, uint32_t *size)
+{
+    uint32_t key_table = 20 + 16 * (uint32_t)count, key_len = 0, data_len = 0, data_table, total;
+    uint8_t *b;
+
+    for (int i = 0; i < count; i++) {
+        key_len += (uint32_t)strlen(keys[i].key) + 1;
+        data_len += keys[i].str ? keys[i].max : 4;
+    }
+    data_table = key_table + ((key_len + 3) & ~3u);
+    total = data_table + data_len;
+    if ((b = calloc(1, total)) == NULL)
+        return NULL;
+    memcpy(b, "\0PSF", 4);
+    le32(b + 4, 0x0101);
+    le32(b + 8, key_table);
+    le32(b + 12, data_table);
+    le32(b + 16, (uint32_t)count);
+    key_len = data_len = 0;
+    for (int i = 0; i < count; i++) {
+        uint8_t *e = b + 20 + 16 * i;
+        size_t kl = strlen(keys[i].key) + 1;
+        le16(e, key_len);
+        memcpy(b + key_table + key_len, keys[i].key, kl);
+        key_len += (uint32_t)kl;
+        if (keys[i].str) {
+            size_t sl = strlen(keys[i].str) + 1;
+            if (sl > keys[i].max)
+                sl = keys[i].max;
+            le16(e + 2, 0x0204);
+            le32(e + 4, (uint32_t)sl);
+            le32(e + 8, keys[i].max);
+            memcpy(b + data_table + data_len, keys[i].str, sl - 1);
+        } else {
+            le16(e + 2, 0x0404);
+            le32(e + 4, 4);
+            le32(e + 8, 4);
+            le32(b + data_table + data_len, keys[i].num);
+        }
+        le32(e + 12, data_len);
+        data_len += keys[i].str ? keys[i].max : 4;
+    }
+    *size = total;
+    return b;
+}
+
+/* ---- UMD_DATA.BIN ---- */
+
+int umd_write_umd_data(const char *short_title, const char *disc_id, uint8_t out[UMD_DATA_SIZE])
+{
+    size_t il = strlen(disc_id), tl = strlen(short_title);
+    char line[35];
+
+    if (il > 26)
+        return -1;
+    if (tl > 26 - il)
+        tl = 26 - il;
+    snprintf(line, sizeof(line), "%-*.*s|%s|0002|V", (int)(26 - il), (int)tl, short_title, disc_id);
+    memset(out, 0, UMD_DATA_SIZE);
+    memcpy(out, line, 34);
+    out[UMD_DATA_SIZE - 1] = '|';
+    return 0;
 }

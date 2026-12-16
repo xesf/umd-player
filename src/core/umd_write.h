@@ -51,4 +51,20 @@ typedef struct umd_pl_title {
 
 uint8_t *umd_write_playlist(const char *name, const umd_pl_title *titles, int title_count, uint32_t *size);
 
+/* PARAM.SFO. Keys must be given sorted by name (PARENTAL_LEVEL, PSP_SYSTEM_VER, TITLE); a
+   string's max is its slot size (TITLE: 128). */
+typedef struct umd_sfo_key {
+    const char *key;
+    const char *str;                 /* NULL for a number */
+    uint32_t num;
+    uint32_t max;
+} umd_sfo_key;
+
+uint8_t *umd_write_sfo(const umd_sfo_key *keys, int count, uint32_t *size);
+
+/* UMD_DATA.BIN, 48 bytes: "<short title>|<disc ID>|0002|V", 13 zero bytes and "|". The short
+   title is padded with spaces so that it and the ID take 26 characters, as on every test disc. */
+#define UMD_DATA_SIZE 48
+int umd_write_umd_data(const char *short_title, const char *disc_id, uint8_t out[UMD_DATA_SIZE]);
+
 #endif
