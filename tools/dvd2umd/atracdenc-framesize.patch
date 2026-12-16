@@ -1,0 +1,56 @@
+diff --git a/src/atrac/at3p/at3p.cpp b/src/atrac/at3p/at3p.cpp
+index 97fbe04..1a73e19 100644
+--- a/src/atrac/at3p/at3p.cpp
++++ b/src/atrac/at3p/at3p.cpp
+@@ -37,7 +37,7 @@ namespace NAtracDEnc {
+ class TAt3PEnc::TImpl {
+ public:
+     TImpl(ICompressedOutput* out, int channels, TSettings settings)
+-        : BitStream(out, 2048)
++        : BitStream(out, settings.FrameSz)
+         , ChannelCtx(channels)
+         , GhaProcessor(MakeGhaProcessor0(channels == 2, settings.UseGha & TSettings::GHA_WIDEBAND, settings.WidebandRefineMode))
+         , Settings(settings)
+@@ -210,6 +210,14 @@ static void SetGha(const std::string& str, TAt3PEnc::TSettings& settings) {
+     settings.UseGha = mask;
+ }
+ 
++static void SetFrameSz(const std::string& str, TAt3PEnc::TSettings& settings) {
++    int sz = std::stoi(str);
++    if (sz < 8 || sz > 2048 || (sz & 7)) {
++        throw std::runtime_error("invalid framesize (8 to 2048, a multiple of 8)");
++    }
++    settings.FrameSz = (uint16_t)sz;
++}
++
+ static void SetWidebandRefine(const std::string& str, TAt3PEnc::TSettings& settings) {
+     int mode = std::stoi(str);
+     if (mode < 0 || mode > 1) {
+@@ -225,7 +233,8 @@ void TAt3PEnc::ParseAdvancedOpt(const char* opt, TSettings& settings) {
+     typedef void (*processFn)(const std::string& str, TSettings& settings);
+     static std::unordered_map<std::string, processFn> keys {
+         {"ghadbg", &SetGha},
+-        {"ghawbrefine", &SetWidebandRefine}
++        {"ghawbrefine", &SetWidebandRefine},
++        {"framesize", &SetFrameSz}
+     };
+ 
+     if (opt == nullptr)
+diff --git a/src/atrac3p.h b/src/atrac3p.h
+index 99c17c2..7d6b663 100644
+--- a/src/atrac3p.h
++++ b/src/atrac3p.h
+@@ -51,9 +51,13 @@ public:
+         // GHA_WIDEBAND is set.
+         uint8_t WidebandRefineMode;
+ 
++        // Bytes per frame, "framesize" advanced option. 2048 by default.
++        uint16_t FrameSz;
++
+         TSettings()
+             : UseGha(GHA_ENABLED)
+             , WidebandRefineMode(0)
++            , FrameSz(2048)
+         {}
+     };
+     TAt3PEnc(TCompressedOutputPtr&& out, int channels, TSettings settings);

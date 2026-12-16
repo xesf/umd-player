@@ -1,6 +1,16 @@
 # dvd2umd: build plan
 
-This plan describes `dvd2umd`, a command-line tool that converts a DVD into a UMD Video ISO. The tool runs on macOS, Linux, and Windows. It uses external programs for the heavy media work (FFmpeg, x264, and an ATRAC3plus encoder). Our own C code reads the DVD structure, muxes the streams, and writes every UMD file.
+This plan describes `dvd2umd`, a command-line tool that converts a DVD into a UMD Video ISO. The tool runs on macOS, Linux, and Windows. It uses external programs for the encoding work (x264, an ATRAC3plus encoder, and FFmpeg for the video filters). Our own C code reads the DVD, decodes its audio and subtitles, muxes the streams, and writes every UMD file.
+
+## Why convert when the Vita plays DVDs
+
+Since version 1.0.0, umdplayer plays DVD images directly (see [dvd-playback.md](dvd-playback.md)). `dvd2umd` is still the better way to carry a film on a Vita, for three reasons:
+
+- **Battery.** A UMD uses the Vita's hardware H.264 decoder. A DVD uses our MPEG-2 decoder on 3 cores at 333 MHz, and moves to 444 MHz when frames come late (verified, `dvdplay.c`). The difference in battery use is measured in Phase 5.
+- **Space.** About 1.8 GB on the memory card instead of 4.7 to 8.5 GB.
+- **Adrenaline and the PSP.** The result also plays in the PSP emulator and on a PSP.
+
+The design target is therefore the Vita first: the ISO must look and sound as good as possible in umdplayer on the Vita, and still play in Adrenaline and on a PSP. Where the two disagree, this plan says so. See [The Vita experience](#the-vita-experience).
 
 Status labels used in this document:
 
@@ -17,7 +27,8 @@ In scope for version 1:
 - Up to 5 audio tracks for each title, with their languages.
 - Subtitle tracks, converted from DVD bitmaps to PNG units.
 - `PARAM.SFO`, `UMD_DATA.BIN`, `ICON0.PNG`, and `PIC1.PNG`, made from the DVD title and a cover image.
-- A size budget: the tool picks the video bit rate so that the ISO fits a UMD (1.8 GB).
+- A size budget: the tool picks the video bit rate so that the ISO fits a UMD (1.8 GB) by default. A larger budget is allowed for an ISO that is only played from a memory card (see [Bit rate and size](#bit-rate-and-size)).
+- Tuned for the Vita screen and controls: progressive pictures only, a keyframe at every chapter, clean black borders, loudness matched to commercial UMDs, and a unique disc ID. See [The Vita experience](#the-vita-experience).
 
 Out of scope for version 1:
 
@@ -48,7 +59,7 @@ Facts that shape the design:
 - Commercial menus play video titles as their backgrounds. *Blade* has `Black`, `White`, `Warning`, `Logo`, `Mainmenu`, `SceneSelection`, and `Setup` clips before `Main Movie` (verified with `umdinfo`).
 - A feature film fits easily. *Spider-Man (Europe)* is 2:01:12 with 3 audio tracks and 15 subtitle tracks in 1.76 GB, which is about 1.9 Mbit/s in total (verified).
 - FFmpeg has no ATRAC3plus encoder (verified: `ffmpeg -encoders`). atracdenc is an LGPL-2.1 encoder that lists ATRAC3plus as a target. Its README says that it accepts only 44.1 kHz input. All UMD audio is 48 kHz (verified). Whether atracdenc can write 48 kHz frames is a guess, checked in Phase 2.
-- x264 codes interlaced video as MBAFF only. The test discs use frame pictures or PAFF field pictures, never MBAFF (verified, see [../h264-decoder.md](../h264-decoder.md)). Whether the PSP decodes MBAFF is a guess. Version 1 makes interlaced sources progressive to avoid this question. On the Vita, umdplayer already shows field-coded discs at 29.97 pictures per second, so progressive 29.97 output looks the same there. Only a PSP shows the difference.
+- x264 codes interlaced video as MBAFF only. The test discs use frame pictures or PAFF field pictures, never MBAFF (verified, see [../h264-decoder.md](../h264-decoder.md)). Whether the PSP decodes MBAFF is a guess. Version 1 makes interlaced sources progressive. On the Vita this is also the better picture: umdplayer shows a field-coded picture as its first field with each line doubled, so only 240 of the 480 lines reach the screen (verified, `src/platform/vita/vita_video.c`). Progressive frames keep all 480 lines.
 
 ## External programs
 
@@ -56,25 +67,28 @@ The tool runs each external program as a child process and talks to it through f
 
 | Program | Use | Licence | How the tool finds it |
 |---|---|---|---|
-| `ffmpeg`, `ffprobe` | Decode MPEG-2 video and DVD audio, filter (crop, scale, deinterlace, speed change), downmix, resample | LGPL or GPL, depending on the build | `PATH`, or `--ffmpeg <path>` |
+| `ffmpeg`, `ffprobe` | Decode MPEG-2 video and filter it (inverse telecine, deinterlace, scale); change the speed of PAL audio (`atempo`) | LGPL or GPL, depending on the build | `PATH`, or `--ffmpeg <path>` |
 | `x264` | Encode H.264 with the options the UMD format needs (`--pulldown`, `--pic-struct`, `--aud`) | GPL-2.0 | `PATH`, or `--x264 <path>`. Fallback: FFmpeg's `libx264` |
 | `atracdenc` | Encode ATRAC3plus | LGPL-2.1 | `PATH`, or `--atracdenc <path>` |
 
 We do not ship these programs inside the umdplayer release. The tool checks each version at start-up and prints the commands that it runs, so a user can repeat any step by hand. Running a GPL program as a separate process does not change the licence of our code. Add a row to [../licensing.md](../licensing.md) for this decision.
 
+DVD audio is decoded with our own decoders (`ac3dec.c`, `dca/`, `dvd_lpcm.c`, `mp2dec.c`), which DVD playback already uses and which match FFmpeg (verified, see [dvd-playback.md](dvd-playback.md)). So the downmix and the levels are the same as when the DVD plays in umdplayer, and FFmpeg is not needed for audio except the PAL speed change.
+
 The x264 command-line program is the first choice because `--pulldown 32` exists only in the command-line program, not in `libx264` (guess, check in Phase 3). FFmpeg sends raw frames to x264 through a pipe in YUV4MPEG format.
 
 ## Tool shape
 
-`dvd2umd` is a C99 program, like the rest of the repo. It reuses `src/core/` for the parts that already exist and that are already tested on the discs.
+`dvd2umd` is a C99 program, like the rest of the repo. It reuses `src/core/` for the parts that already exist and that are already tested on the discs. DVD playback (version 1.0.0) wrote most of the DVD side, so the new code is mainly the writers.
 
 ```
 src/core/
-  iso9660.c              read a DVD ISO (ISO 9660 bridge)          (exists)
-  udf.c                  read a UDF-only DVD ISO                   (new)
+  iso9660.c udf.c        read a DVD ISO (ISO 9660 or UDF-only)     (exists)
   mpeg_ps.c              read VOB packs                            (exists)
-  dvd_ifo.c              VIDEO_TS.IFO and VTS_xx_0.IFO             (new)
-  dvd_spu.c              decode DVD subtitle bitmaps               (new)
+  dvd_ifo.c dvd_nav.c    titles, chapters, cells, angle units      (exists)
+  dvd_spu.c              decode DVD subtitle bitmaps               (exists)
+  ac3dec.c dca/ dvd_lpcm.c mp2dec.c   decode DVD audio, downmix    (exists)
+  cropdetect.c           find black borders                       (exists)
   png_write.c deflate.c  write subtitle and cover PNGs             (new; png.c reads them back)
   umd_mux.c              write .MPS packs and collect seek points  (new)
   umd_write.c            write PLAYLIST.UMD, .CLP, PARAM.SFO, UMD_DATA.BIN  (new)
@@ -106,14 +120,33 @@ dvd2umd <VIDEO_TS or .iso> -o movie.iso [options]
 ```
 
 1. **Scan.** Read the IFO files. Print the titles, chapters, audio tracks, subtitle tracks, and the video standard. With `--list`, stop here.
-2. **Extract.** Read the cells of each chosen title in program-chain order. Write the MPEG-2 video, each audio track, and each subtitle track to the work folder.
-3. **Analyse.** Find the source type: NTSC film with soft pulldown, NTSC film with hard telecine, NTSC interlaced video, or PAL. Find letterbox bars with `src/core/cropdetect.c` for the size estimate.
-4. **Encode audio.** FFmpeg decodes and downmixes each track to 48 kHz stereo WAV. The ATRAC3plus encoder writes frames.
-5. **Encode video.** FFmpeg filters the video and x264 encodes it at the bit rate left in the budget after audio and subtitles.
+2. **Extract.** Read the cells of each chosen title in program-chain order, following the first angle's units through interleaved cells as `dvdplay.c` does. Write the MPEG-2 video, each audio track, and each subtitle track to the work folder.
+3. **Analyse.** Find the source type: NTSC film with soft pulldown, NTSC film with hard telecine, NTSC interlaced video, or PAL. Find letterbox and pillarbox bars with `src/core/cropdetect.c`, for the size estimate and for clean borders (see [The Vita experience](#the-vita-experience)).
+4. **Encode audio.** Our decoders decode and downmix each track to 48 kHz stereo WAV, at the loudness target. The ATRAC3plus encoder writes frames.
+5. **Encode video.** FFmpeg filters the video and x264 encodes it at the bit rate left in the budget after audio and subtitles, with a forced IDR picture at every chapter start.
 6. **Convert subtitles.** Decode each DVD subtitle unit and write a PNG unit.
 7. **Mux.** Interleave video, audio, and subtitles into `.MPS` packs. Build the seek table.
 8. **Write.** Write `PLAYLIST.UMD`, the `.CLP` files, `PARAM.SFO`, `UMD_DATA.BIN`, the covers, and then the ISO.
 9. **Check.** Run the `umdinfo -v` seek check and the demux checks on the result.
+
+## The Vita experience
+
+These choices come from how umdplayer plays a UMD on the Vita. Each one also works on a PSP, unless the row says otherwise.
+
+| What | Choice | Why |
+|---|---|---|
+| Picture structure | Progressive frames only. Never PAFF or MBAFF, also not in a later version. | The Vita shows a field pair as one field, line-doubled: 240 lines (verified, `vita_video.c`). |
+| Size and references | 720x480, at most 5 reference frames (2 are used) | umdplayer creates the hardware decoder for 720x480 with 5 reference frames (verified, `vita_video.c`). |
+| Chapters | An IDR picture at the first frame of every chapter (x264 `--qpfile`), and a seek entry for it | ↑/↓ and the options panel's chapter row jump to a chapter's time. With a keyframe there, the jump is exact and shows the first picture at once. |
+| Seeking | An IDR at least every 1.0 s (inside the 1.0 to 2.5 s of the discs) | ←/→ skip 10 s and restart at a seek entry; shorter GOPs make the skip land closer and start faster. Costs about 2 to 3% of the bit rate (guess, measure in Phase 3). |
+| Black borders | Bars written as exact black (Y = 16), and the picture edge moved to a multiple of 16 lines where that crops or adds at most 2 lines | The Zoom screen mode finds the picture with `cropdetect.c`; noisy bars from the DVD make it guess wrong. An edge on a macroblock boundary also costs fewer bits and does not ring into the bar. |
+| Picture quality | x264 `--preset veryslow`, `--tune film` (or `animation`, chosen in Analyse), two passes | The Vita scales the 720x480 picture up to about 960x544, so coding artefacts show more than on a PSP. Encoding time is not the constraint. |
+| Audio downmix | Lo/Ro stereo with the stream's centre and surround mix levels, as DVD playback does | The Vita plays to speakers or headphones, never to a Pro Logic decoder. Dolby Pro Logic II's phase-shifted surrounds sound wrong on headphones. |
+| Loudness | The AC-3 dialogue normalisation applied, then a gain to the average loudness of the commercial UMDs (measured in Phase 0) | DVD tracks downmixed from 5.1 are quieter than commercial UMDs, and the Vita speaker is weak. The player's volume boost stays a last resort. |
+| Dynamic range | Optional `--drc light` (AC-3 dynamic range control, `ac3dec_set_drc`) | Quiet dialogue and loud effects are hard to balance on a handheld. Off by default, because it changes the mix. |
+| Library | `ICON0.PNG` and `PIC1.PNG` from `--cover`, or by default from a frame of the main title (the same frame `dvdplay_cover` picks), and `--title` for the name | The library draws the selected disc's icon at 288x160 and `PIC1` at 960x544, 2x their PSP sizes. Phase 1 tests whether Adrenaline and a PSP accept a 288x160 `ICON0`; if they do, the tool writes that size. |
+| Disc ID | A unique ID in `UMD_DATA.BIN` and `PARAM.SFO`, made from a hash of the DVD's IFO files | Adrenaline and the PSP probably keep the resume position by disc ID (guess, checked in Phase 5), so two converted films with one ID would share it. umdplayer keys resume by file name (verified, `library.c`). |
+| Without a menu | The main title plays when the ISO opens, and L/R, ↑/↓ and the options panel (audio, subtitles, chapter) give the rest | umdplayer falls back to its own player when a disc has no `RESOURCE` menu (guess, check in Phase 1). Phase 8's menu is for Adrenaline and the PSP more than for umdplayer. |
 
 ## Video conversion
 
@@ -124,9 +157,9 @@ The UMD video settings copy what the test discs use:
 | Profile, level | Main, 3.0 | verified on the discs |
 | Size | 720x480, sample aspect ratio 40:33 (16:9) or 10:11 (4:3) | verified |
 | Entropy coding | CABAC | verified |
-| Reference frames | 2 | verified |
+| Reference frames | 2 (umdplayer's Vita decoder allows 5) | verified |
 | B-frames | 1, no B-pyramid | verified on film discs |
-| GOP | One IDR every 1.0 to 2.5 s, each with SPS and PPS | verified |
+| GOP | One IDR every 1.0 to 2.5 s, each with SPS and PPS. `dvd2umd`: at most 1.0 s, and one at every chapter start | verified on the discs |
 | Access unit delimiter | On every access unit | verified |
 | SEI `pic_struct` | On every access unit | verified |
 | VUI timing | `num_units_in_tick = 4004`, `time_scale = 240000` (see the note below) | verified |
@@ -146,7 +179,9 @@ Each source type gets its own filter chain:
 
 For PAL film, the audio is slowed by the same factor with FFmpeg's `atempo` filter, which keeps the pitch. Subtitle times and chapter times are scaled by the same factor. This is the usual way to undo the PAL speed-up.
 
-Level 3.0 allows 40,500 macroblocks per second. A 720x480 frame is 1350 macroblocks, so the maximum is 30 frames per second. 59.94 fps progressive is not allowed. To keep full motion from interlaced sources, a later version can try PAFF or MBAFF output. That needs an encoder that writes PAFF (x264 does not) or a PSP test with MBAFF.
+Level 3.0 allows 40,500 macroblocks per second. A 720x480 frame is 1350 macroblocks, so the maximum is 30 frames per second. 59.94 fps progressive is not allowed. Field-coded output (PAFF or MBAFF) would keep full motion on a PSP, but on the Vita it halves the vertical resolution (see [The Vita experience](#the-vita-experience)), so `dvd2umd` does not offer it.
+
+### Bit rate and size
 
 The bit rate comes from the budget:
 
@@ -154,11 +189,15 @@ The bit rate comes from the budget:
 video kbit/s = (size budget - audio - subtitles - 3% mux overhead) / duration
 ```
 
-x264 runs in two passes so that the file size hits the budget.
+x264 runs in two passes so that the file size hits the budget. The peak rate stays inside the VBV limit measured on the discs in Phase 0, so a PSP can read it from a real UMD.
+
+Commercial films run at about 1.3 to 1.5 Mbit/s of video (*Spider-Man* is 1.9 Mbit/s in total with 3 audio tracks). If the budget leaves less than 1.2 Mbit/s for the video (guess, set in Phase 3 by eye on the Vita), the tool stops and says what would help: fewer audio tracks, 96 kbit/s audio, or a larger `--size`.
+
+`--size` accepts more than 1.8 GB. Such an ISO cannot be a real UMD, but it plays from the memory card. umdplayer reads images with 64-bit offsets (verified, `iso9660.c`). Whether Adrenaline loads an ISO over 1.8 GB is a guess, checked in Phase 1. `--size vita` picks the bit rate for quality instead of size: 2.5 Mbit/s of video (guess, set in Phase 3), still inside the level 3.0 VBV limit.
 
 ## Audio conversion
 
-1. FFmpeg decodes each track and writes 48 kHz stereo 16-bit WAV. For 5.1 sources it uses a Dolby Pro Logic II downmix (`-af aresample=matrix_encoding=dplii -ac 2`).
+1. Our decoders decode each track and write 48 kHz stereo 16-bit WAV. 5.1 sources get the Lo/Ro downmix with the stream's mix levels, as in DVD playback. The dialogue normalisation and the loudness gain are applied here, with a peak limiter so the gain cannot clip. 44.1 kHz or 96 kHz LPCM is resampled to 48 kHz by FFmpeg (`aresample`). For PAL film, FFmpeg's `atempo` follows.
 2. The ATRAC3plus encoder writes frames at 129 kbit/s (688-byte frame data, config `0x4855`) or 96 kbit/s (512 bytes, config `0x483F`). These are the two rates on the discs.
 3. Our decoder (`src/core/atrac3p/`, run with `tools/at3pdec`) and FFmpeg decode the frames back to WAV. `tools/pcmcmp.py` compares the result with the input WAV. The check is a minimum SNR, set in Phase 2 from the measured values.
 
@@ -177,6 +216,8 @@ DVD subtitle units are in private stream 1, substreams `0x20` to `0x3F`. `src/co
 3. The tool crops the bitmap to its non-transparent pixels and writes a 4-bit palette PNG with a `tRNS` chunk, the same type as the discs.
 4. The tool writes the UMD subtitle unit: size, `0088`, duration, `0x0010`, X, Y, zero, then the PNG.
 5. For PAL sources, the tool scales the bitmap and the Y position by 480/576.
+
+Subtitle units of a 4:3 pillarboxed or letterboxed source keep their DVD position. A subtitle in the bottom bar may be cut off in the Zoom mode, if umdplayer places subtitles with the picture rather than the screen (guess). Phase 6 checks this on a 1.85:1 film on the Vita, and the tool moves such units up into the picture if needed.
 
 Forced subtitles (units with the "forced start" command) go into a second track with the same language. *Not Another Teen Movie* has two French tracks, which may be this pattern (guess).
 
@@ -203,6 +244,8 @@ What we must find out before the muxer is written (Phase 0):
 
 For each unknown field, the writer uses the value found on most discs. The research results go into [../formats/umd-video.md](../formats/umd-video.md).
 
+`UMD_DATA.BIN` gets the short title, a unique disc ID (see [The Vita experience](#the-vita-experience)), the third field as on most discs (Phase 0), and `V`. `PARAM.SFO` gets the same ID.
+
 The ISO writer places files in the order that the discs use and starts each file on a sector boundary. The `.MPS` file is contiguous. It writes `UMD_DATA.BIN` and `UMD_VIDEO/` only: no `PSP_GAME/`, `ICON1.PMF`, or `SND0.AT3`. Phase 1 checks that a disc without them plays. Phase 0 checks the volume descriptor fields of the test discs (volume ID, dates, path tables) so that the writer can copy them.
 
 ## Phases
@@ -211,9 +254,9 @@ Each phase ends with a check that runs on real data. A phase is done when its ch
 
 ### Phase 0: UMD authoring research
 
-Extend `umdinfo` to print the facts the writer needs: the private stream 2 packets, the system header, pack-level interleave, VBV estimates, and the ISO volume descriptor. Run it on every disc in `umd/` and on the full corpus with `tools/check_corpus.sh`.
+Extend `umdinfo` to print the facts the writer needs: the private stream 2 packets, the system header, pack-level interleave, VBV estimates, and the ISO volume descriptor. Also measure the loudness of every audio track on the corpus (EBU R 128 integrated loudness, with FFmpeg's `ebur128` as a measurement only) for the loudness target. Run it on every disc in `umd/` and on the full corpus with `tools/check_corpus.sh`.
 
-Check: the format reference describes every byte of a pack, a `.CLP` file, and a `PLAYLIST.UMD` file. A "verified" or "constant on all discs" label replaces each "unknown" that matters for writing.
+Check: the format reference describes every byte of a pack, a `.CLP` file, and a `PLAYLIST.UMD` file. A "verified" or "constant on all discs" label replaces each "unknown" that matters for writing. The loudness target is in this document.
 
 ### Phase 1: remux a UMD into a UMD
 
@@ -226,6 +269,12 @@ Check:
 - `tools/menutest -d` gives the same menu flow on the new ISO as on the original.
 - The new ISO plays in umdplayer and in Adrenaline, with menus.
 
+Also answer three questions that change the tool's output, on the Vita:
+
+- With the `RESOURCE` folder removed, does umdplayer play the main title, and does Adrenaline start the ISO?
+- With `ICON0.PNG` at 288x160, do Adrenaline's XMB and a PSP show it correctly?
+- With the remux padded to 2.5 GB, does Adrenaline load it?
+
 This phase removes most of the format risk while the input is known to be valid.
 
 ### Phase 2: ATRAC3plus encoding
@@ -234,15 +283,28 @@ Encode a 48 kHz WAV with atracdenc and wrap the frames in UMD audio packets. Dec
 
 Check: both decoders produce the same output, within 1 LSB. Phase 1's remux with the new audio in place of the original plays in Adrenaline. If atracdenc cannot write 48 kHz frames, choose a solution from [Audio conversion](#audio-conversion) before Phase 3.
 
+#### Results (2026-12-16)
+
+atracdenc (commit `cb17070`, built on macOS arm64 with libsndfile) writes ATRAC3plus with a fixed frame size of 2048 bytes, about 384 kbit/s at 48 kHz. [`tools/dvd2umd/atracdenc-framesize.patch`](../../tools/dvd2umd/atracdenc-framesize.patch) adds an advanced option, `--advanced framesize=688`, that passes the size to the bit stream writer (16 lines). With it (verified):
+
+- **48 kHz.** An ATRAC3plus frame does not hold the sample rate: the rate is in the container's config word. So the tool gives atracdenc 48 kHz samples in a WAV that says 44.1 kHz (FFmpeg `asetrate=44100`, no resampling), and writes `0x4855` (688 bytes) or `0x483F` (512 bytes) in the UMD audio header. No change to atracdenc's sample rate checks is needed.
+- **Decoding.** On 60 s of *Blade*'s soundtrack, 688-byte and 512-byte frames decode in `at3pdec` and in FFmpeg to the same output within 1 LSB (135.7 dB). Both report 48 kHz and 129 kbit/s for the 688-byte stream. The codec delay is 4464 samples.
+- **Quality**, as waveform SNR against the 48 kHz input (block median): 21.9 dB at 688 bytes, 19.0 dB at 512 bytes, 31.8 dB at 2048 bytes. For scale, on the same minute FFmpeg's AAC at 128 kbit/s gives 26.3 dB and its MPEG-1 Layer II at 128 kbit/s 20.4 dB. Labelling 48 kHz as 44.1 kHz costs nothing measurable: a real 44.1 kHz encode at 688 bytes gives 21.2 dB. Waveform SNR undervalues a codec with tonal (GHA) coding, so a listening test on the Vita decides; until then the tool uses 688 bytes (129 kbit/s) only.
+- **Speed.** 60 s of stereo encodes in 2.2 s on one core of an Apple silicon Mac, about 27 times real time.
+
+Still to check: the remux with this audio in Adrenaline (needs Phase 1), and the listening test. The patch should go upstream (ask the maintainer first).
+
 ### Phase 3: H.264 encoding
 
 Encode a 5-minute clip from a test disc's decoded video with x264 and the settings above. Put it in Phase 1's remux in place of the original video.
 
-Check: `h264dectest` decodes it with no errors and matches FFmpeg. It plays in umdplayer and in Adrenaline with correct aspect ratio and A/V sync. Repeat for a 23.976 fps clip with pulldown and for a 29.97 fps progressive clip.
+Check: `h264dectest` decodes it with no errors and matches FFmpeg. It plays in umdplayer and in Adrenaline with correct aspect ratio and A/V sync. Repeat for a 23.976 fps clip with pulldown and for a 29.97 fps progressive clip. On the Vita, the log shows frame pictures only (no "field pair" lines), no late frames, and playback stays at 333 MHz.
+
+Then set the bit rates: encode the same clip at 1.0, 1.2, 1.5, 2.0, and 2.5 Mbit/s and compare them on the Vita screen, in Fit and Zoom. Choose the minimum and the `--size vita` rate, and record the cost of the 1.0 s GOP.
 
 ### Phase 4: DVD reading
 
-Write `dvd_ifo.c` and `udf.c`. Add `--list`. Extract titles to the work folder.
+`dvd_ifo.c`, `udf.c`, and `dvd_nav.c` exist and are tested by DVD playback (see [dvd-playback.md](dvd-playback.md)). This phase adds `--list` (from `dvdinfo`) and the extraction of titles to the work folder.
 
 Check: on 5 DVDs (NTSC film, NTSC video, PAL film, one with several audio languages, one with forced subtitles), `--list` gives the same titles, durations, chapters, and languages as `ffprobe` and a DVD player. Chapter times are correct within one frame.
 
@@ -252,11 +314,18 @@ Join Phases 1 to 4: one DVD title with one audio track and no subtitles.
 
 Check: the ISO passes `umdinfo -v`. It plays from start to end in umdplayer and in Adrenaline. Every chapter starts at the same frame as on the DVD. A/V sync stays within one frame for the full title.
 
+On the Vita:
+
+- ↑/↓ lands on the first frame of each chapter, and the chapter row in the options panel does the same.
+- Resume returns to the same place after the Vita sleeps and after the app restarts, in umdplayer and in Adrenaline.
+- The Zoom mode finds the borders on a letterboxed and on a pillarboxed title.
+- Battery: play the same film for one hour as the DVD and as the converted ISO, with the same brightness and volume, and record the battery percentage used. Put the result in this document and in [Why convert when the Vita plays DVDs](#why-convert-when-the-vita-plays-dvds).
+
 ### Phase 6: subtitles, more tracks, PAL
 
 Add subtitle conversion, up to 5 audio tracks, several titles, and the PAL filter chains.
 
-Check: subtitles appear at the same time as on the DVD, within one frame, at the same position. On a PAL film, the slowed audio stays in sync to the end.
+Check: subtitles appear at the same time as on the DVD, within one frame, at the same position. On the Vita, they stay on the screen in every screen mode. On a PAL film, the slowed audio stays in sync to the end. Switching audio and subtitle tracks from the options panel works on every track.
 
 ### Phase 7: cross-platform builds
 
@@ -287,7 +356,9 @@ Check: `tools/menutest -d` runs the generated menu to the feature. The menu work
 | No ATRAC3plus encoder writes 48 kHz | No audio, or months of encoder work | Check in Phase 2, before most other work. Fallbacks in [Audio conversion](#audio-conversion). |
 | The PSP firmware needs mux details that our player ignores | ISO plays in umdplayer but not on a PSP | Phase 0 research and Phase 1 remux test in Adrenaline before any DVD work |
 | The PSP rejects x264's output (VUI, level limits, VBV) | Video does not play | Phase 3 tests x264 output inside a known-good disc |
-| Interlaced sources lose motion when made progressive | Concerts and TV shows look less smooth on a PSP (umdplayer on the Vita shows 29.97 pictures per second in both cases) | 29.97 fps progressive in version 1. Test MBAFF on the PSP later. |
+| Interlaced sources lose motion when made progressive | Concerts and TV shows look less smooth than 59.94 fields a second | Accepted. Field-coded output would show only 240 lines on the Vita, which is worse. |
+| Too low a bit rate for a long film | Blocky pictures, more visible on the Vita's larger picture | A minimum video rate: the tool stops and suggests fewer tracks or a larger `--size` |
+| Loudness gain clips peaks | Distorted sound | A peak limiter after the gain, checked with `pcmcmp.py` on loud scenes |
 | A UMD needs a `RESOURCE` menu to play | ISOs without menus do not start | Test early, see Phase 8 |
 | Users expect the tool to read encrypted DVDs | Support requests, legal risk | State in the README that the tool needs a decrypted copy. Ship no decryption code. |
 | External program versions change their options | The tool breaks after an update | Check versions at start-up. Test with the versions listed in the README. |
