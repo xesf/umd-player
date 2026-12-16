@@ -18,6 +18,16 @@ Status: verified.
 - Directory records have the usual `;1` version suffix.
 - No stream is encrypted. The `.MPS` files are plain MPEG program streams.
 
+### Volume descriptor and file placement
+
+Status: verified on *Constantine* and *Speed*, for the ISO writer of `dvd2umd`.
+
+- Primary volume descriptor (sector 16): system identifier `UMD VIDEO`, volume identifier all spaces, logical block size 2048, volume set size and sequence number 1. The path table is 34 bytes; type L copies at sectors 18 and 19, type M at 20 and 21. The root directory is at sector 22, the other directories follow, one sector each.
+- The application use field (offset `0x373`) holds the text of `UMD_DATA.BIN` without its last field, for example `Constantine|4802562D130F749|0002`, padded with spaces.
+- Dates are written with a GMT offset of +9 hours (`0x24` in the volume descriptor). The volume dates are 16-digit text (`2005092616185400`); expiration and effective dates are all `0`.
+- `UMD_DATA.BIN` comes right after the directories (sector 27 with 5 directories). Every other file starts on a multiple of 16 sectors (32 KB), with zero sectors between files.
+- File order on the disc: `UMD_DATA.BIN`, `PARAM.SFO`, `SND0.AT3`, `ICON0.PNG`, `PIC1.PNG`, `ICON1.PMF`, the `.RCO` files, `PLAYLIST.UMD`, the `.CLP` files, then the `.MPS` files. On *Constantine* the main film's `.MPS` is last.
+
 ```
 UMD_DATA.BIN              disc ID, one text line
 PSP_GAME/SYSDIR/UPDATE/   firmware updater (on 12 of 23 discs; ignore)
@@ -133,7 +143,7 @@ Stream entry:
 
 Attributes:
 
-- Video: first byte `0x11` or `0x14`, second byte `0x10`. The meaning is unknown. It may be the aspect ratio.
+- Video: the first byte is `0x11` for 23.976 Hz film (frame pictures with 3:2 pulldown) and `0x14` for 29.97 Hz field-coded video: the low 4 bits match the MPEG frame rate code. The second byte is `0x10` for 16:9 and `0x20` for 4:3. Verified on 112 clips of 9 discs against the stream's coding and sample aspect ratio; 3 clips of *Sin City* say `0x20` with a 40:33 (16:9) picture.
 - Audio: `F0 00`, a 2-letter language code, then `02 01`. The code is ISO 639-1 (`en`, `fr`). The `02 01` might be the channel layout and sample rate.
 - Subtitles: `F0 00`, a 2-letter language code, then `00 10`.
 
@@ -148,7 +158,7 @@ A disc can carry 5 audio tracks and 28 subtitle tracks (*Men in Black*). Languag
 | `+0x06` | 2 | Map count |
 | `+0x08` | 10 each | Maps |
 
-Each map is a stream ID (1 byte), a substream ID (1 byte), an entry count (4 bytes), and an entry offset (4 bytes). The entry offset counts from the map-count field at `+0x06`. There is one map for the video stream and one for each subtitle stream.
+Each map is a stream ID (1 byte), a substream ID (1 byte), an entry count (4 bytes), and an entry offset (4 bytes). Subtitle maps have one entry for each subtitle unit, with flags `0x0000`, the unit's time, and the sector of the pack where it starts. The entry offset counts from the map-count field at `+0x06`. There is one map for the video stream and one for each subtitle stream.
 
 Each seek entry is 10 bytes:
 
@@ -158,13 +168,55 @@ Each seek entry is 10 bytes:
 | `0x02` | 4 | Time |
 | `0x06` | 4 | Sector in the `.MPS` file (2048-byte units) |
 
-For the video map, every entry points to a pack header. The first video packet after it has the same PTS as the entry and starts with an SPS, so the decoder can start there. `umdinfo -v` checked all 23,239 entries on the 5 discs with no failures. Entries are about 1.0 to 2.5 s apart, one per GOP.
+For the video map, every entry points to a pack header, and there is exactly one entry for each GOP: the pack with the GOP's `0xBF` packet (verified: 13 of 13 entries on *Constantine* clip 00002). The low byte of the flags varies from 0x00 to about 0x80 and is not the GOP's picture count, its length in packs, or its I picture's size (unknown). The first video packet after it has the same PTS as the entry and starts with an SPS, so the decoder can start there. `umdinfo -v` checked all 23,239 entries on the 5 discs with no failures. Entries are about 1.0 to 2.5 s apart, one per GOP.
 
 ## `.MPS` streams
 
 Status: verified. Check it with `ffprobe` on a stream extracted with `umdinfo <iso> -x UMD_VIDEO/STREAM/00001.MPS`.
 
-The file is an MPEG-2 program stream. Each pack has a system header (`0xBB`), a private stream 2 packet (`0xBF`, contents unknown), and padding (`0xBE`).
+The file is an MPEG-2 program stream.
+
+### Packs
+
+Status: verified on 9 discs (*Constantine*, *Silent Hill Experience*, *Sin City*, *The Sixth Sense*, *The Skeleton Key*, *Sky High*, *Snatch*, *Speed*, *The Spirit*), 20,000 packs or 30 GOPs of each main film. All 9 use the same rules, so a muxer can copy them.
+
+- Every pack is 2048 bytes: a 14-byte pack header with program mux rate 25000 (10 Mbit/s) and no stuffing (`0xF8`), then exactly one PES packet that fills the pack. Only the last pack of a GOP and the last pack of a subtitle unit end with a padding packet (`0xBE`).
+- Each GOP starts a new pack, the **navigation pack**: the pack header, a system header, a `0xBF` packet, and the first video packet of the GOP. The video seek table has one entry for each navigation pack. The GOP's last video pack is padded, so a GOP always fills whole packs.
+- The system header is the same 12 bytes on every disc: `80 C3 51 20 E9 7F B9 E5 C2 BD E0 90` (rate bound, audio bound 8, video bound 1; buffer bounds 1474 KB for all video, 18 KB for private stream 1). It appears only in navigation packs.
+- The SCR is not linear. Packs that follow each other closely are 1.6 ms apart (one pack at 10 Mbit/s); otherwise the SCR jumps. A packet is sent at most 1.0 s before its decoding time for video and subtitles, and about 0.38 to 0.43 s before its presentation time for audio (DTS - SCR and PTS - SCR, measured on every packet with a time stamp).
+
+PES packets:
+
+| Stream | PES header | Payload start |
+|---|---|---|
+| Video, first packet of a GOP | PTS, DTS, and a PES extension (header data length 13) | Annex B data |
+| Video, packet where an access unit starts, sometimes | PTS and DTS (length 10), or PTS only (length 5) | |
+| Video, other packets | no time stamps (length 0) | |
+| Audio, every packet | PTS (length 5); the first packet of each track in a GOP adds a PES extension (length 8) | substream ID, `00`, 2-byte offset of the first frame |
+| Subtitle, first packet of a unit | PTS (length 8 with the extension, which every such packet seen has) | substream ID, `00 00 00` |
+| Subtitle, later packets | none (length 0) | substream ID, `00` |
+
+The PES extension is 3 bytes: `1E` (P-STD buffer flag), then the P-STD buffer field: `65 C2` for video (1474 KB), `60 08` for audio (8 KB), `60 80` for subtitles (128 KB). The PES header's first flags byte is always `0x80`.
+
+### Navigation packet (`0xBF`)
+
+Status: verified on the same 9 discs: on 270 GOPs every field matched.
+
+The packet lists the access units of its GOP, so a player can find pictures without parsing the video.
+
+| Offset | Size | Field |
+|---|---|---|
+| `0x00` | 2 | `01 E0` |
+| `0x02` | 2 x 4 | For each of the first 4 reference pictures (I or P, in decoding order): the pack where it ends, counted from the navigation pack (0 = the navigation pack itself) |
+| `0x0A` | 4 | Zero |
+| `0x0E` | 2 | Length of the rest of the table: 2 + 4 x access unit count |
+| `0x10` | 2 | Access unit count of the GOP |
+| `0x12` | 4 each | Access units, in decoding order |
+| | 4 | Zero |
+
+Each access unit entry: 1 byte that matches the SEI `pic_struct` (1 or 2 for a field, 3 to 6 for 3:2 pulldown), 1 byte `0x80` for a reference picture and `0x00` otherwise, and 2 bytes for the access unit's size in bytes, from its delimiter to the next one. The first two bytes were checked against `umddemux -d` (SEI `pic_struct` and `nal_ref_idc`) on *Constantine* clips 00001 and 00002.
+
+Not every GOP starts with an IDR picture. Some start with a non-IDR I picture (NAL type 1) after an SPS and PPS.
 
 ### Video (`0xE0`)
 
