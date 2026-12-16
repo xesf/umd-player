@@ -15,14 +15,15 @@ All multi-byte numbers in `PLAYLIST.UMD` and `.CLP` are big-endian. All times ar
 Status: verified.
 
 - The image is ISO 9660 with 2048-byte sectors. The primary volume descriptor is at sector 16 and the terminator at sector 17. No disc has a UDF descriptor.
-- Directory records have the usual `;1` version suffix.
+- File names have no `;1` version suffix (`UMD_DATA.BIN` is 12 bytes in its record). Every directory record ends with a 14-byte XA system use field: `00 00 00 00`, attributes `8D 55` for a directory or `0D 55` for a file, `X A`, then 6 zero bytes.
+- The records are not sorted by name, and the order differs between discs (*Constantine* lists `STREAM` first in `UMD_VIDEO`, *Speed* lists `PARAM.SFO` first), so the PSP does not depend on it.
 - No stream is encrypted. The `.MPS` files are plain MPEG program streams.
 
 ### Volume descriptor and file placement
 
 Status: verified on *Constantine* and *Speed*, for the ISO writer of `dvd2umd`.
 
-- Primary volume descriptor (sector 16): system identifier `UMD VIDEO`, volume identifier all spaces, logical block size 2048, volume set size and sequence number 1. The path table is 34 bytes; type L copies at sectors 18 and 19, type M at 20 and 21. The root directory is at sector 22, the other directories follow, one sector each.
+- Primary volume descriptor (sector 16): system identifier `UMD VIDEO`, volume identifier all spaces, logical block size 2048, volume set size and sequence number 1. The path table is 74 bytes for the 5 directories; type L copies at sectors 18 and 19, type M at 20 and 21. The application identifier is `UMD VIDEO` too; the other identifiers are spaces. The root directory is at sector 22, the other directories follow, one sector each.
 - The application use field (offset `0x373`) holds the text of `UMD_DATA.BIN` without its last field, for example `Constantine|4802562D130F749|0002`, padded with spaces.
 - Dates are written with a GMT offset of +9 hours (`0x24` in the volume descriptor). The volume dates are 16-digit text (`2005092616185400`); expiration and effective dates are all `0`.
 - `UMD_DATA.BIN` comes right after the directories (sector 27 with 5 directories). Every other file starts on a multiple of 16 sectors (32 KB), with zero sectors between files.
