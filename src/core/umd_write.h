@@ -21,4 +21,34 @@ uint8_t *umd_write_clp(uint32_t start_pts, uint32_t end_pts, const umdv_stream *
                        const umd_seek_list *video, const umd_clp_sub_map *subs, int sub_count,
                        uint32_t *size);
 
+/* PLAYLIST.UMD. Marks are written in the order given: chapters (type UMD_MARK_CHAPTER) and
+   events (UMD_MARK_EVENT) can interleave, as on the discs. */
+#define UMD_MARK_CHAPTER 0x05
+#define UMD_MARK_EVENT   0x10
+#define UMD_TITLE_NO_SKIP 0x10         /* title flag seen on logos, blanks and menu videos only */
+
+typedef struct umd_pl_item {
+    char clip[9];                    /* "00001" */
+    uint32_t start_pts, end_pts;
+} umd_pl_item;
+
+typedef struct umd_pl_mark {
+    uint8_t type;
+    uint16_t item;                   /* the title's item the time belongs to */
+    uint32_t pts;
+    uint32_t data;
+    char name[25];
+} umd_pl_mark;
+
+typedef struct umd_pl_title {
+    const char *name;                /* up to 255 bytes, for example "Main Movie" */
+    uint8_t flags;                   /* 0, or UMD_TITLE_NO_SKIP */
+    const umd_pl_item *items;
+    int item_count;
+    const umd_pl_mark *marks;
+    int mark_count;
+} umd_pl_title;
+
+uint8_t *umd_write_playlist(const char *name, const umd_pl_title *titles, int title_count, uint32_t *size);
+
 #endif

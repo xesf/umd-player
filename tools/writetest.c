@@ -1,7 +1,8 @@
 /* writetest: checks the dvd2umd writers against real discs. For each ISO given, every file
    the writers can make is parsed with the player's readers, written again from the parsed
    fields, and compared byte for byte with the original.
-   writetest <iso>...      prints one line per disc; exit 1 if any file differs */
+   writetest <iso>...      prints one line per disc; exit 1 if any file differs
+   Files checked: every .CLP file in CLIPINF, and PLAYLIST.UMD. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +86,58 @@ static int check_clp(const char *path, const uint8_t *orig, uint32_t size)
     return rc;
 }
 
+/* Rebuilds PLAYLIST.UMD: names, items and mark times from umdv_playlist_parse; the order of
+   the marks (chapters and events interleave) and the title flags from the file itself. */
+static int check_playlist(const uint8_t *orig, uint32_t size)
+{
+    static umdv_playlist pl;
+    static umd_pl_title titles[UMDV_MAX_TITLES];
+    static umd_pl_item items[UMDV_MAX_ITEMS];
+    static umd_pl_mark marks[UMDV_MAX_CHAPTERS + UMDV_MAX_EVENTS];
+    uint32_t o = 0x136, out_size;
+    int nm = 0, d, rc = 0;
+    uint8_t *out;
+
+    if (umdv_playlist_parse(orig, size, &pl) < 0) {
+        printf("  PLAYLIST.UMD: does not parse\n");
+        return 1;
+    }
+    for (int t = 0; t < pl.title_count; t++) {
+        const umdv_title *ti = &pl.titles[t];
+        uint32_t mk = o + be16(orig + o + 6), n = be16(orig + mk + 4);
+        int ch = ti->first_chapter, ev = ti->first_event;
+        titles[t].name = ti->name;
+        titles[t].flags = orig[o + 0x28];
+        titles[t].items = &items[ti->first_item];
+        titles[t].item_count = ti->item_count;
+        titles[t].marks = &marks[nm];
+        titles[t].mark_count = (int)n;
+        for (int i = 0; i < ti->item_count; i++) {
+            const umdv_item *it = &pl.items[ti->first_item + i];
+            memcpy(items[ti->first_item + i].clip, it->clip, sizeof(it->clip));
+            items[ti->first_item + i].start_pts = it->start_pts;
+            items[ti->first_item + i].end_pts = it->end_pts;
+        }
+        for (uint32_t m = 0; m < n; m++, nm++) {
+            uint8_t type = orig[mk + 6 + 40 * m];
+            const umdv_chapter *c = type == UMD_MARK_EVENT ? &pl.events[ev++] : &pl.chapters[ch++];
+            marks[nm].type = type;
+            marks[nm].item = c->item;
+            marks[nm].pts = c->pts;
+            marks[nm].data = c->data;
+            memcpy(marks[nm].name, c->name, sizeof(c->name));
+        }
+        o += 4 + be32(orig + o);
+    }
+    out = umd_write_playlist(pl.name, titles, pl.title_count, &out_size);
+    if (!out || (d = first_diff(out, out_size, orig, size)) >= 0) {
+        printf("  PLAYLIST.UMD: differs at byte 0x%x (%u bytes written, %u original)\n", out ? d : 0, out_size, size);
+        rc = 1;
+    }
+    free(out);
+    return rc;
+}
+
 typedef struct walk_ctx {
     iso_volume *vol;
     int files, bad;
@@ -130,7 +183,18 @@ int main(int argc, char **argv)
             continue;
         }
         iso_walk(&vol, "UMD_VIDEO/CLIPINF", each_file, &w);
-        printf("%s  %s: %d .CLP files, %d differ\n", w.bad ? "FAIL" : "ok  ", name, w.files, w.bad);
+        {
+            uint8_t *buf;
+            uint32_t size;
+            int bad_pl = 1;
+            if ((buf = read_file(&vol, "UMD_VIDEO/PLAYLIST.UMD", &size)) != NULL) {
+                bad_pl = check_playlist(buf, size);
+                free(buf);
+            }
+            w.bad += bad_pl;
+            printf("%s  %s: %d .CLP files, PLAYLIST.UMD %s, %d differ\n", w.bad ? "FAIL" : "ok  ", name, w.files,
+                   bad_pl ? "differs" : "same", w.bad);
+        }
         fail |= w.bad != 0;
         host_source_close(&src);
     }

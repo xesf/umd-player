@@ -74,3 +74,88 @@ uint8_t *umd_write_clp(uint32_t start_pts, uint32_t end_pts, const umdv_stream *
     *size = total;
     return b;
 }
+
+/* ---- PLAYLIST.UMD ---- */
+
+#define PL_TITLES     0x130
+#define PL_ITEMS      0x310            /* the item table's offset in a title entry */
+#define PL_ITEM_SIZE  26
+#define PL_MARK_SIZE  40
+
+/* Bytes 0x08-0x2F of the file and 0x08-0x35 of a title entry: the same on all 9 test discs. */
+static const uint8_t pl_header[40] = {
+    0x00, 0x00, 0x01, 0x30,                               /* 0x08: the title table's offset */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x01, 0x04, 0x00, 0x00, 0x00, 0x01                    /* 0x2A-0x2F */
+};
+static const uint8_t pl_title_fixed[46] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x00, 0x00, 0x02, 0xE8, 0x00, 0x00, 0x20, 0x04,      /* 0x24-0x2B; 0x28 holds the flags */
+    0x08, 0x15, 0x23, 0x00, 0x00, 0x00, 0x00, 0x06, 0x09, 0x00
+};
+
+uint8_t *umd_write_playlist(const char *name, const umd_pl_title *titles, int title_count, uint32_t *size)
+{
+    uint32_t total = PL_TITLES + 6, pos;
+    size_t nlen = strlen(name);
+    uint8_t *b;
+
+    if (nlen > 255)
+        nlen = 255;
+    for (int t = 0; t < title_count; t++)
+        total += PL_ITEMS + 8 + PL_ITEM_SIZE * (uint32_t)titles[t].item_count + 6 + PL_MARK_SIZE * (uint32_t)titles[t].mark_count;
+    if ((b = calloc(1, total)) == NULL)
+        return NULL;
+    memcpy(b, "UMDV0088", 8);
+    memcpy(b + 8, pl_header, sizeof(pl_header));
+    b[0x30] = (uint8_t)nlen;
+    memcpy(b + 0x31, name, nlen);
+    put32(b + PL_TITLES, total - PL_TITLES - 4);
+    put16(b + PL_TITLES + 4, (uint32_t)title_count);
+    pos = PL_TITLES + 6;
+    for (int t = 0; t < title_count; t++) {
+        const umd_pl_title *ti = &titles[t];
+        uint8_t *e = b + pos;
+        uint32_t marks = PL_ITEMS + 8 + PL_ITEM_SIZE * (uint32_t)ti->item_count;
+        uint32_t len = marks + 6 + PL_MARK_SIZE * (uint32_t)ti->mark_count;
+        size_t tlen = strlen(ti->name);
+        uint8_t *p;
+
+        if (tlen > 255)
+            tlen = 255;
+        put32(e, len - 4);
+        put16(e + 4, PL_ITEMS);
+        put16(e + 6, marks);
+        memcpy(e + 8, pl_title_fixed, sizeof(pl_title_fixed));
+        e[0x28] = ti->flags;
+        e[0x36] = (uint8_t)tlen;
+        memcpy(e + 0x37, ti->name, tlen);
+        p = e + PL_ITEMS;
+        put32(p, 4 + PL_ITEM_SIZE * (uint32_t)ti->item_count);
+        put16(p + 6, (uint32_t)ti->item_count);
+        p += 8;
+        for (int i = 0; i < ti->item_count; i++, p += PL_ITEM_SIZE) {
+            put32(p, PL_ITEM_SIZE - 4);
+            put16(p + 4, 5);
+            memcpy(p + 6, ti->items[i].clip, strnlen(ti->items[i].clip, 8));
+            put48(p + 14, ti->items[i].start_pts);
+            put48(p + 20, ti->items[i].end_pts);
+        }
+        put32(p, 2 + PL_MARK_SIZE * (uint32_t)ti->mark_count);
+        put16(p + 4, (uint32_t)ti->mark_count);
+        p += 6;
+        for (int m = 0; m < ti->mark_count; m++, p += PL_MARK_SIZE) {
+            const umd_pl_mark *mk = &ti->marks[m];
+            size_t ml = strnlen(mk->name, 24);
+            p[0] = mk->type;
+            p[1] = (uint8_t)ml;
+            put16(p + 2, mk->item);
+            put48(p + 4, mk->pts);
+            put32(p + 12, mk->data);
+            memcpy(p + 16, mk->name, ml);
+        }
+        pos += len;
+    }
+    *size = total;
+    return b;
+}

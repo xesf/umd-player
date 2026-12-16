@@ -330,6 +330,8 @@ int iso_w_write(iso_writer *w, iso_w_write_fn write, void *user)
         pos += f->sectors;
     }
     w->total_sectors = (pos + FILE_ALIGN - 1) / FILE_ALIGN * FILE_ALIGN;
+    if (w->total_sectors < w->min_sectors)
+        w->total_sectors = (w->min_sectors + FILE_ALIGN - 1) / FILE_ALIGN * FILE_ALIGN;
 
     memset(path_l, 0, sizeof(path_l));
     memset(path_m, 0, sizeof(path_m));

@@ -8,7 +8,9 @@
    audio frame and subtitle unit (bytes and times), and prints the muxer's statistics.
    With -o, every clip is remuxed into the work folder and a new image is written with
    iso_write.c: the menus, covers and playlist copied, without ICON1.PMF, SND0.AT3 and
-   PSP_GAME/, as Phase 1 of the plan asks. */
+   PSP_GAME/, as Phase 1 of the plan asks. Options for the test images: --no-resource (no
+   menus), --icon0 <png>, --pad <bytes> (a larger image), --audio <raw frames> (audio track 0
+   of the longest clip replaced by 688-byte frames from atracdenc, Phase 2). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,19 @@
 #include "../src/core/umd_write.h"
 #include "../src/core/umdv.h"
 #include "../src/core/vtiming.h"
+
+/* Options of -o, for the test images of Phase 1 and 2. */
+static struct {
+    int no_resource;                   /* leave out UMD_VIDEO/RESOURCE */
+    const char *icon0;                 /* a PNG file to use as ICON0.PNG */
+    uint64_t pad;                      /* make the image at least this many bytes */
+    const char *audio_raw;             /* raw 688-byte ATRAC3plus frames for audio track 0 of the longest clip */
+    char audio_clip[8];
+    FILE *audio_f;
+    uint32_t audio_replaced;
+} opt;
+
+#define AT3P_DELAY_FRAMES 2            /* atracdenc's delay is 4464 samples: drop 2 frames */
 
 #define DTS_DELAY 4505                 /* 3 fields at 59.94 Hz: the discs' DTS lag (90 kHz) */
 
@@ -327,7 +342,16 @@ static long remux_clip(iso_volume *vol, const char *name, const char *out_mps, c
     /* Pass 2. A finished GOP waits in gops[] until the audio read reaches 1 s past its end. */
     while (demux_next(&dmx, &u) > 0) {
         if (u.type == DEMUX_AUDIO) {
-            umd_mux_audio(&mx, u.sub_id, u.data, u.size, u.pts);
+            uint8_t frame[8 + 688];
+            if (opt.audio_f && u.sub_id == 0 && strcmp(name, opt.audio_clip) == 0 &&
+                fread(frame + 8, 1, 688, opt.audio_f) == 688) {
+                static const uint8_t hdr[8] = {0x0F, 0xD0, 0x48, 0x55, 0, 0, 0, 0};
+                memcpy(frame, hdr, 8);
+                umd_mux_audio(&mx, u.sub_id, frame, sizeof(frame), u.pts);
+                opt.audio_replaced++;
+            } else {
+                umd_mux_audio(&mx, u.sub_id, u.data, u.size, u.pts);
+            }
             if (u.pts > fed_audio)
                 fed_audio = u.pts;
         } else if (u.type == DEMUX_SUBTITLE) {
@@ -390,6 +414,10 @@ static long remux_clip(iso_volume *vol, const char *name, const char *out_mps, c
     }
     if ((out.f = fopen(out_mps, "rb")) == NULL)
         return 1;
+    if (opt.audio_f && strcmp(name, opt.audio_clip) == 0) {
+        printf("audio track 0: %u frames replaced from %s; not compared\n", opt.audio_replaced, opt.audio_raw);
+        audio_mask &= ~1u;
+    }
     problems += compare(read_iso, &in, read_file, &out, audio_mask, sub_mask, meta, n_meta);
     fclose(out.f);
     umd_mux_free(&mx);
@@ -467,11 +495,38 @@ static long remux_image(iso_volume *vol, const char *out_iso, const char *work)
         free(data);
     }
     iso_walk(vol, "UMD_VIDEO/CLIPINF", list_dir, &clips);
-    iso_walk(vol, "UMD_VIDEO/RESOURCE", list_dir, &res);
+    if (!opt.no_resource)
+        iso_walk(vol, "UMD_VIDEO/RESOURCE", list_dir, &res);
+    if (opt.audio_raw) {               /* the longest clip gets the new audio */
+        uint32_t best = 0;
+        for (int i = 0; i < clips.count; i++) {
+            iso_entry e;
+            snprintf(path, sizeof(path), "UMD_VIDEO/STREAM/%.5s.MPS", clips.names[i]);
+            if (iso_find(vol, path, &e) == 0 && e.size > best) {
+                best = e.size;
+                snprintf(opt.audio_clip, sizeof(opt.audio_clip), "%.5s", clips.names[i]);
+            }
+        }
+        if ((opt.audio_f = fopen(opt.audio_raw, "rb")) == NULL || fseeko(opt.audio_f, AT3P_DELAY_FRAMES * 688, SEEK_SET) != 0) {
+            fprintf(stderr, "cannot read %s\n", opt.audio_raw);
+            return 1;
+        }
+    }
     qsort(clips.names, clips.count, ISO_W_NAME, cmp_name);
     qsort(res.names, res.count, ISO_W_NAME, cmp_name);
 
     for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); i++) {
+        if (opt.icon0 && strcmp(top[i], "UMD_VIDEO/ICON0.PNG") == 0) {
+            FILE *f = fopen(opt.icon0, "rb");
+            if (!f) {
+                fprintf(stderr, "cannot read %s\n", opt.icon0);
+                return 1;
+            }
+            hosts[nhost++] = f;
+            fseeko(f, 0, SEEK_END);
+            iso_w_add(&w, top[i], (uint64_t)ftello(f), NULL, read_host_file, f);
+            continue;
+        }
         srcs[nsrc].vol = vol;
         if (iso_find(vol, top[i], &srcs[nsrc].e) == 0) {
             iso_w_add(&w, top[i], srcs[nsrc].e.size, NULL, read_iso_entry, &srcs[nsrc]);
@@ -522,6 +577,7 @@ static long remux_image(iso_volume *vol, const char *out_iso, const char *work)
             snprintf(path, sizeof(path), pass == 0 ? "UMD_VIDEO/CLIPINF/%s.CLP" : "UMD_VIDEO/STREAM/%s.MPS", clip);
             iso_w_add(&w, path, (uint64_t)ftello(f), NULL, read_host_file, f);
         }
+    w.min_sectors = (uint32_t)(opt.pad / 2048);
     if ((out = fopen(out_iso, "wb")) == NULL || iso_w_write(&w, write_host, out) < 0 || fclose(out) != 0) {
         fprintf(stderr, "cannot write %s\n", out_iso);
         problems++;
@@ -539,9 +595,20 @@ int main(int argc, char **argv)
     umd_source src;
     long problems;
 
+    for (int i = 5; i + 0 < argc; i++) {
+        if (strcmp(argv[i], "--no-resource") == 0)
+            opt.no_resource = 1;
+        else if (strcmp(argv[i], "--icon0") == 0 && i + 1 < argc)
+            opt.icon0 = argv[++i];
+        else if (strcmp(argv[i], "--pad") == 0 && i + 1 < argc)
+            opt.pad = strtoull(argv[++i], NULL, 0);
+        else if (strcmp(argv[i], "--audio") == 0 && i + 1 < argc)
+            opt.audio_raw = argv[++i];
+    }
     if (argc < 4 || (strcmp(argv[2], "-o") == 0 && argc < 5)) {
         fprintf(stderr, "usage: umdremux <iso> <clip> <out.mps> [out.clp]\n"
-                        "       umdremux <iso> -o <out.iso> <work folder>\n");
+                        "       umdremux <iso> -o <out.iso> <work folder> [--no-resource] [--icon0 <png>]\n"
+                        "                [--pad <bytes>] [--audio <raw 688-byte frames for track 0 of the longest clip>]\n");
         return 2;
     }
     if (host_source_open(&src, argv[1]) < 0 || iso_open(&vol, &src) < 0) {

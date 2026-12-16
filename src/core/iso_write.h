@@ -43,6 +43,7 @@ typedef struct iso_writer {
     char application_id[129];    /* "UMD VIDEO" */
     char application_use[513];   /* the UMD_DATA.BIN text without its last field */
     iso_w_date date;
+    uint32_t min_sectors;        /* pad the image to at least this size (0: no padding) */
     uint32_t total_sectors;      /* set by iso_w_write */
 } iso_writer;
 
