@@ -1,0 +1,46 @@
+diff --git a/src/lib/libgha/src/gha.c b/src/lib/libgha/src/gha.c
+index 8cb73a1..6767cd1 100644
+--- a/src/lib/libgha/src/gha.c
++++ b/src/lib/libgha/src/gha.c
+@@ -403,6 +403,13 @@ int gha_adjust_info_newton_md(const FLOAT* pcm, struct gha_info* info, size_t di
+ 			(info+k)->phase -=     (fx0[k + dim * 2] * 0.8);
+ 		}
+ 
++		/* A diverged step can leave values that are not finite: the
++		   wrapping below would then never end. Report failure. */
++		for (k = 0; k < dim; k++) {
++			if (!isfinite((info+k)->magnitude) || !isfinite((info+k)->frequency) || !isfinite((info+k)->phase))
++				return -1;
++		}
++
+ 		for (k = 0; k < dim; k++) {
+ 			if ((info+k)->magnitude < 0) {
+ 				(info+k)->magnitude *= -1;
+@@ -421,10 +428,8 @@ int gha_adjust_info_newton_md(const FLOAT* pcm, struct gha_info* info, size_t di
+ 				(info + k)->frequency *= -1;
+ 				(info + k)->phase = 2 * M_PI - (info + k)->phase;
+ 			}
+-			while ((info + k)->frequency > M_PI * 2.0) {
+-				//fprintf(stderr, "freq over\n");
+-				(info + k)->frequency -= M_PI * 2.0;
+-			}
++			if ((info + k)->frequency > M_PI * 2.0)
++				(info + k)->frequency = fmod((info + k)->frequency, M_PI * 2.0);
+ 			if ((info + k)->frequency > M_PI) {
+ 				//fprintf(stderr, "freq ??\n");
+ 				(info + k)->frequency = 2 * M_PI - (info + k)->frequency;
+@@ -432,12 +437,9 @@ int gha_adjust_info_newton_md(const FLOAT* pcm, struct gha_info* info, size_t di
+ 		}
+ 
+ 		for (k = 0; k < dim; k++) {
+-			while ((info+k)->phase > M_PI * 2.0) {
+-				(info+k)->phase -= M_PI * 2;
+-			}
+-			while ((info + k)->phase < 0) {
++			(info+k)->phase = fmod((info+k)->phase, M_PI * 2.0);
++			if ((info+k)->phase < 0)
+ 				(info+k)->phase += M_PI * 2;
+-			}
+ 		}
+ 	}
+ 	return 0;

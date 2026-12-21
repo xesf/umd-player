@@ -159,6 +159,8 @@ The UMD video settings copy what the test discs use:
 | Entropy coding | CABAC | verified |
 | Reference frames | 2 (umdplayer's Vita decoder allows 5) | verified |
 | B-frames | 1, no B-pyramid | verified on film discs |
+| Weighted prediction, direct mode | None (`--weightp 0 --no-weightb`), spatial direct (`--direct spatial`). x264's defaults (implicit weighted B, temporal direct with `--preset slow`) are not on any disc, and `h264dectest` rejects them | verified 2026-12-16 |
+| Picture timing on film discs | Plain 23.976 frames: `pic_struct` 0 on every picture, VUI tick 1001/48000, PTS step 3753.75 rounded (90000, 93754, 97508, 101261). No pulldown flags; only 29.97 discs carry `pic_struct` 3 to 6 | verified on *Sixth Sense*, *Sky High*, *Speed* |
 | GOP | One IDR every 1.0 to 2.5 s, each with SPS and PPS. `dvd2umd`: at most 1.0 s, and one at every chapter start | verified on the discs |
 | Access unit delimiter | On every access unit | verified |
 | SEI `pic_struct` | On every access unit | verified |
@@ -171,11 +173,13 @@ Each source type gets its own filter chain:
 
 | Source | FFmpeg filters | x264 options | Result |
 |---|---|---|---|
-| NTSC film, soft pulldown (most film DVDs) | none; FFmpeg outputs the 23.976 fps frames | `--pulldown 32 --pic-struct` | Same as the film discs |
-| NTSC film, hard telecine | `fieldmatch,decimate` | `--pulldown 32 --pic-struct` | Same as the film discs |
+| NTSC film, soft pulldown (most film DVDs) | none; FFmpeg outputs the 23.976 fps frames | `--fps 24000/1001 --pic-struct` | Same as the film discs |
+| NTSC film, hard telecine | `fieldmatch,decimate` | `--fps 24000/1001 --pic-struct` | Same as the film discs |
 | NTSC interlaced video | `bwdif=mode=send_frame` | `--pic-struct` | 29.97 fps progressive |
-| PAL film (25 fps) | `setpts=PTS*1001/960`, `scale=720:480` | `--pulldown 32 --pic-struct` | 23.976 fps, 4.1% slower |
-| PAL interlaced video | `bwdif=mode=send_frame`, `scale=720:480`, `fps=30000/1001` | `--pic-struct` | 29.97 fps, with frame repeats |
+| PAL film (25 fps) | `scale=720:480`; every picture kept, x264 times them at 23.976 | `--fps 24000/1001 --pic-struct` | 23.976 fps, 4.1% slower |
+| PAL interlaced video (*Mad Max*) | `bwdif=mode=send_frame`, then as PAL film | `--fps 24000/1001 --pic-struct` | 23.976 fps, 4.1% slower |
+
+Every chain ends with `setfield=prog`: FFmpeg marks a DVD's pictures interlaced in the y4m header, and x264 then codes fields (MBAFF), which the Vita shows at half height. `dvd2umd` decides between film and interlaced with FFmpeg's `idet` on 400 pictures at 20 %, 50 % and 80 % of the title. On the *Mad Max* DVD every picture is combed and field matching (`fieldmatch`, `phase`) does not remove it, so it is deinterlaced (verified by eye on 2026-12-16).
 
 For PAL film, the audio is slowed by the same factor with FFmpeg's `atempo` filter, which keeps the pitch. Subtitle times and chapter times are scaled by the same factor. This is the usual way to undo the PAL speed-up.
 
@@ -309,6 +313,9 @@ atracdenc (commit `cb17070`, built on macOS arm64 with libsndfile) writes ATRAC3
 - **Decoding.** On 60 s of *Blade*'s soundtrack, 688-byte and 512-byte frames decode in `at3pdec` and in FFmpeg to the same output within 1 LSB (135.7 dB). Both report 48 kHz and 129 kbit/s for the 688-byte stream. The codec delay is 4464 samples.
 - **Quality**, as waveform SNR against the 48 kHz input (block median): 21.9 dB at 688 bytes, 19.0 dB at 512 bytes, 31.8 dB at 2048 bytes. For scale, on the same minute FFmpeg's AAC at 128 kbit/s gives 26.3 dB and its MPEG-1 Layer II at 128 kbit/s 20.4 dB. Labelling 48 kHz as 44.1 kHz costs nothing measurable: a real 44.1 kHz encode at 688 bytes gives 21.2 dB. Waveform SNR undervalues a codec with tonal (GHA) coding, so a listening test on the Vita decides; until then the tool uses 688 bytes (129 kbit/s) only.
 - **Speed.** 60 s of stereo encodes in 2.2 s on one core of an Apple silicon Mac, about 27 times real time.
+
+- **Hang.** On the full *Mad Max* soundtrack, atracdenc stopped at frame 26844 and used one core for days. In libgha's Newton step (`gha_adjust_info_newton_md`), the step diverged, the phase became too large for subtracting 2π to change it, and the `while` loop that wraps the phase into 0 to 2π never ended. [`tools/dvd2umd/atracdenc-gha-loop.patch`](../../tools/dvd2umd/atracdenc-gha-loop.patch) makes the step return −1 (failure, so the caller skips that tone) when a value is not finite, and wraps with `fmod` in place of the loops. Verified on the full *Mad Max* conversion (5564 s): every one of the 130402 frames is encoded, and the decoded sound against the source has a delay of 0 samples at 60, 600, 1140, 1146, 3000 and 5400 s.
+- **Build on macOS.** atracdenc's `CMakeLists.txt` builds a universal binary (arm64 and x86_64), but Homebrew's libsndfile is arm64 only, so linking fails. Comment out the `CMAKE_OSX_ARCHITECTURES` line. Keep the build under `build/deps/`, not in a temporary folder.
 
 - **Alignment.** The tool adds 1680 samples of silence before the input and drops the first 3 frames: 4464 + 1680 = 3 x 2048, so the first frame kept starts at the first input sample. Verified on 60 s of *Speed*: delay 0 samples. Without the silence (dropping 2 frames, as `umdremux --audio` does), the sound is 368 samples (7.7 ms) late.
 
