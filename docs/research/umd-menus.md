@@ -11,6 +11,7 @@ Status: implemented on the `umd-menus` branch. This report started as the feasib
 | `src/core/jpeg.c` | Baseline JPEG, for the menu images that are not PNG |
 | `src/app/menu.c` | The menu runtime: `movieplayer`, `controller`, `resource` and `timer`, widgets, animations, timers, input, drawing |
 | `src/app/disc.c` | Joins the menu runtime and the player in the app |
+| `src/core/rco_write.c`, `tools/dvd2umd/jsc.c` | Write an RCO and compile its script, for converted DVDs ([../plan/dvd-to-umd.md](../plan/dvd-to-umd.md)) |
 
 All five test discs run from start-up through their menus to the feature with `tools/menutest -d`, and Not Another Teen Movie does so in the full app on the headless platform.
 
@@ -52,6 +53,16 @@ All values are little-endian. The 18 files on the test discs are version `0x71`.
 | `0x48`, `0x4C` | Offset and length of the event strings (handler names such as `script:onPush_btnRootMenu`) |
 | `0x80`, `0x84` | Offset and length of the image data |
 | `0x88`, `0x8C` | Offset and length of the sound data |
+
+Fields that our reader does not use, from RCOMage's documentation of the format (not checked on a disc; `src/core/rco_write.c` writes them):
+
+| Offset | Field |
+|---|---|
+| `0x0C` | Compression in the upper 4 bits (0 none), 1 in the lower for UMD files |
+| `0x38`, `0x3C` | Offset and length of the text data; without text, the labels' offset and 0 |
+| `0x50` to `0x7C` | Offset and length of the name tables of text, images, models, sounds, objects and animations |
+
+A name table is a hash table of entry offsets. Its size is the first prime number not below the entry count. A name's slot is the sum of its characters modulo the size, or the next free one. The object table lists every widget, not only the pages.
 
 `0xFFFFFFFF` marks a table the file does not have. None of the test files has text or font tables: menu text is drawn into the images. The sound data is described under [Sound table](#sound-table).
 

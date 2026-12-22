@@ -89,34 +89,35 @@ src/core/
   dvd_spu.c              decode DVD subtitle bitmaps               (exists)
   ac3dec.c dca/ dvd_lpcm.c mp2dec.c   decode DVD audio, downmix    (exists)
   cropdetect.c           find black borders                       (exists)
-  png_write.c deflate.c  write subtitle and cover PNGs             (new; png.c reads them back)
   umd_mux.c              write .MPS packs and collect seek points  (new)
   umd_write.c            write PLAYLIST.UMD, .CLP, PARAM.SFO, UMD_DATA.BIN  (new)
   iso_write.c            write the ISO 9660 image                  (new)
+  rco_write.c            write the menu file                       (new)
 tools/dvd2umd/
-  main.c                 command line, job steps, work folder
+  main.c                 command line, budget, the image
+  menus.c                the DVD's structure: clips, UMD titles, menu pages, script
+  convert.c              one clip: extract, encode, subtitles, mux
+  dvdvm.js jsc.c         the DVD runtime for the menu script, and its compiler
+  pngw.c                 subtitle and button PNGs (png.c reads them back)
   proc_posix.c           run a child process (posix_spawn)
   proc_win32.c           run a child process (CreateProcessW, UTF-16 paths)
 ```
 
-The parsers in `umdv.c` and `sfo.c` read what `umd_write.c` writes. `png.c` (decoder and `inflate_raw`) reads what `png_write.c` writes. `disc_image.c` reads `.cso` and `.zso` files, so an optional `--cso` output can be checked the same way. Every writer has a test that writes a file, reads it back with the existing parser, and compares the fields.
+The parsers in `umdv.c` and `sfo.c` read what `umd_write.c` writes. `png.c` (decoder and `inflate_raw`) reads what `pngw.c` writes. `disc_image.c` reads `.cso` and `.zso` files, so an optional `--cso` output can be checked the same way. Every writer has a test that writes a file, reads it back with the existing parser, and compares the fields.
 
 ### Work folder and steps
 
 The tool writes every step's output to a work folder, so a failed or stopped run continues from the last finished step. Video encoding takes the most time, so this matters.
 
 ```
-dvd2umd <VIDEO_TS or .iso> -o movie.iso [options]
+dvd2umd <dvd.iso> -o <umd.iso> [options]
 
-  -t 1,3          DVD titles to convert (default: the longest)
-  -a en,fr        audio languages to keep (default: all, up to 5)
-  -s en           subtitle languages to keep (default: all)
-  --size 1800M    size budget for the ISO
-  --cover img     image for ICON0.PNG and PIC1.PNG
+  --size MB       size budget for the image (default 1800, a UMD)
+  --kbps N        the film's video bit rate instead of the budget's
   --title "Name"  TITLE in PARAM.SFO
   --work <dir>    work folder (default: next to the output)
-  --list          print the titles, chapters, and tracks, then stop
-  --cso           write a .cso file instead of an .iso (optional)
+  --seconds N     only the first N seconds of each title cell, for tests
+  --list          print the titles and tracks, then stop
 ```
 
 1. **Scan.** Read the IFO files. Print the titles, chapters, audio tracks, subtitle tracks, and the video standard. With `--list`, stop here.
@@ -377,11 +378,11 @@ This replaces the generated menu planned before (a still and Play, Chapters, Aud
 | DVD | UMD |
 |---|---|
 | Menu or transition PGC, its cells | A title in `PLAYLIST.UMD` in a menu clip, one chapter mark per cell, played with `movieplayer.play(title, chapter)` as commercial discs do |
-| Motion menu cell (video, then loop or still) | The title's chapter, played again at its end (`onChapter` / `onPlayListEnd`) |
-| Still menu cell (infinite still) | A PNG of its picture as the page background, no video. Saves a clip and the decoder start |
-| Subpicture of the menu (button graphics) | A full-screen PNG plane in the normal colours |
+| Motion menu cell (video, then loop or still) | A chapter of a title; its end runs the cell command, as on the DVD (`onPlayListEnd`) |
+| Still menu cell | A short title that holds its last picture (see below) |
+| Subpicture of the menu (button graphics) | PNG planes in the normal colours, only when they are visible |
 | Button (rectangle, select and action colour schemes) | A button widget at the rectangle, with a PNG of the rectangle in the selected colours, shown on focus |
-| Button neighbours (up, down, left, right) | The button's focus moves (`RCO_BTN_UP` ...), pointing straight at the other widget |
+| Button neighbours (up, down, left, right) | Events that the script answers with `setFocus`, so a button with auto action can act |
 | Button command, pre/post/cell commands, GPRMs and SPRMs | The same commands in the UMD script: each DVD command becomes script code, the registers script variables (see below) |
 | Title play (`JumpTT`, `JumpVTS_PTT`) | `movieplayer.play` of the converted title and chapter; its post commands become the node that follows |
 | `SetSTN` (audio, subtitle choice) | `movieplayer.changeAudioStream` / `changeSubtitleStream` / `turnOffSubtitle` |
@@ -409,19 +410,32 @@ So the script keeps the registers at run time, as a DVD player does. The crawler
 
 #### What is converted
 
-Every PGC of the VMG menus and of each title set's menus in the language unit chosen (the first audio language, or `--menu-lang`), and every title. Most menu PGCs are one still cell: *Mad Max* has about 100 menu PGCs, *Star Wars* about 95 (`dvdnavtest -d`). A still cell becomes a PNG; a cell that plays video becomes a chapter of a menu title. Nothing has to be found reachable first.
+Every title, and every PGC of the disc's menus and of each title set's menus in English (or the first language). Nothing has to be found reachable first: *Mad Max* has 131 PGCs with 166 cells, *Star Wars* 130 with 216.
 
-#### Steps
+- Each title is a clip; titles that play the same cells share one. All the menu cells of the VMG, and of each title set, are one clip, so going from menu to menu is a jump inside the open clip.
+- PGCs are cut into runs of cells that play through. Each run is a UMD title with a chapter at each cell (menus) or program (titles). A run ends at a cell with a command.
+- A still is video too, in full quality: its picture for the cell's time, a chapter mark, and half a second more. The script plays it as one chapter (`play(1, ...)`), which holds the picture at the mark.
+- The film is encoded in 2 passes with what the budget leaves; everything else in one pass at constant quality (CRF 20).
+- A DTS track beside an AC-3 track of the same language is left out (both would become the same stereo track).
+- A subtitle stream with forced units gets a second track with only those. The script picks it when the DVD has subtitles off but a stream selected.
 
-1. **More titles and tracks** (Phase 6): every title, and the audio and subtitle tracks, in one ISO. Check: Phase 5 and 6 checks on each title.
-2. **Pictures.** For each menu cell with buttons: the background (a PNG for a still cell), the overlay PNG, and the selected and activated PNG of each button, from `dvd_spu.c` and `dvd_pci.c`. Check: drawn together, they match a frame of the player's own DVD menu (`dvdplaytest`) within the scaling error (`imgcmp`).
-3. **Menu clips.** The menu PGCs that play video convert with the film's chains into one menu clip, a title for each PGC and a chapter at each cell. Check: `umdinfo -v` and the A/V checks of Phase 5.
-4. **RCO writer** (`src/core/rco_write.c`): images, a page for each menu cell, its planes and buttons, focus moves, events, and the script. Check: `rco_parse` reads back every field written.
-5. **Compiler.** Check: test programs compiled and run in `vsmx.c` give the expected values; every construct the runtime uses has a test.
-6. **Runtime and command translation.** Check: on both discs, scripted button sequences run in `menutest` on the converted ISO and in `dvdnavtest` on the DVD give the same sequence of PGCs, cells, and titles, and the same registers after each step. Random sequences of 1000 presses, several seeds.
-7. **Whole disc.** `menutest -d` from start-up to the film; then the Vita: umdplayer and Adrenaline (the user), each menu, highlight, and button.
+#### Status (2026-12-22)
 
-Estimate: step 1, 3 to 4 days; 2, 3 to 4 days; 3, 2 days; 4, 3 to 4 days; 5, 4 to 6 days; 6, 5 to 7 days; 7, 3 to 5 days. About five weeks.
+Built and checked on the Mac. Still to do: the Vita (umdplayer and Adrenaline).
+
+| Part | File | Check | Result |
+|---|---|---|---|
+| Clips, tracks, subtitles | `convert.c` | `cellcheck.py`: each DVD cell decoded alone, its first and last picture against the finished clip | all menu cells of both discs at their place |
+| Script compiler, PNG writer, RCO writer | `jsc.c`, `pngw.c`, `rco_write.c` | `dvd2umdtest`: 54 checks with `vsmx.c`, `png.c`, `rco.c` | pass |
+| Runtime and commands | `dvdvm.js`, `menus.c` | `dvd2umdcheck`: the same random buttons on the DVD (`dvd_nav.c`) and the UMD (`menu.c`), position and registers after each step | 100,000 steps on each disc, all the same |
+| Button pictures | `menus.c` | `dvd2umdcheck`: each lit button against the DVD's subpicture | about 170 on *Mad Max* and 100 on *Star Wars*; largest mean difference 2.6 and 16.8 of 255 (edge smoothing) |
+
+What the work showed:
+
+- **FFmpeg restarts its filters** when the colour label changes between cells (`bt470bg` and `smpte170m` on both discs). The `fps` filter then starts again at the clip's start and repeats one picture for the time passed: menus showed the wrong screens although every navigation check passed. `-reinit_filter 0` keeps one chain, and `cellcheck.py` compares the pictures.
+- **A cover page** (empty, no buttons) is open while a menu video starts, as in *Kill Bill*. umdplayer then gives the first `onChapter` with the first picture (50 to 75 ms) instead of after its 1 s drive seek.
+- **A menu that loops by itself** keeps the button lit. A DVD player lights the disc's forced first button again at each loop.
+- **No commercial RCO was at hand** when the writer was made. The header's pointer sections and hash tables follow what RCOMage documents about the format. umdplayer does not read them; Adrenaline and the PSP do (guess), so Adrenaline is the test.
 
 Limits of version 1:
 
@@ -429,6 +443,9 @@ Limits of version 1:
 - Buttons with auto action run their command when focused, as on the DVD.
 - One menu language unit for each title set.
 - One camera angle.
+- Random and shuffle PGCs play in order.
+- No activated-button colours: a pressed button goes straight to its target.
+- PAL discs only.
 
 ## How we work
 
