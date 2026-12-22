@@ -21,6 +21,7 @@ The screenshots use placeholder discs. With your discs, the library shows each d
 - **Remembers** where you stopped each disc and its settings.
 - **Info sheets** (off by default): a UMD Archive Collective info sheet for each disc, with its title, languages, aspect ratio, size and checksums, in a `metadata` folder beside the images.
 - **DVD-Video too** (decrypted DVD images, `.iso` with ISO 9660 or UDF): MPEG-2 video, AC-3, DTS, LPCM and MPEG audio, subtitles, chapters, angles, and with "Start with: Disc" the DVD's own menus. A picture from the film is its cover in the library. The app does not decrypt DVDs: rip them with a tool you have the right to use.
+- **Make your own UMD**: [`dvd2umd`](#make-your-own-umd), a command-line tool, converts a PAL DVD into a UMD Video image, with its menus.
 - **Battery-aware**: the screen stays on during a movie, and the CPU runs at 333 MHz while it plays.
 
 ## Install
@@ -55,6 +56,66 @@ The options panel's Speed row plays the movie at 0.5x to 1.5x, with voices at th
 Screen sync, in the options panel's Picture list, chooses what paces a movie. With Display, the default, pictures change on a steady beat of the screen's refreshes, and the sound plays up to 1% faster or slower to match (the screen and the disc rarely run at exactly the same rate). With Audio, the sound plays at its own speed and the pictures follow it, which on most screens holds a picture one refresh longer every few seconds. Display needs the screen's refreshes: on Linux the app reads them from `/dev/dri`, and without access to it uses Audio.
 
 On the touch screen, a tap shows or hides the time bar; slide along it and lift your finger to jump there. On Android the bar also has an Options button, and a double tap goes 10 seconds back or forward; see [UMD Player on Android](docs/android.md).
+
+## Make your own UMD
+
+`dvd2umd` converts a DVD into a UMD Video image that you play like any other disc. It keeps the film, the extras, the chapters, the audio tracks, the subtitles and the DVD's own menus. It is a command-line tool that you build from source; the release downloads do not include it.
+
+UMD Player also plays DVD images directly, so you do not have to convert them. A converted film is smaller (1.8 GB by default, instead of up to 8.5 GB) and uses the Vita's hardware video decoder.
+
+What you need:
+
+- A decrypted `.iso` image of a **PAL** DVD that you have the right to copy. NTSC DVDs, encrypted DVDs and video files such as `.mp4` or `.mkv` do not work.
+- macOS or Linux. The conversions so far were made on macOS.
+- FFmpeg, x264, CMake and libsndfile. On macOS: `brew install ffmpeg x264 cmake libsndfile`.
+- Free disk space: the two DVDs converted so far needed 9 and 12 GB of work files.
+
+**1. Build `dvd2umd`**, in the `umd-player` folder:
+
+```
+make -C tools
+```
+
+**2. Build the sound encoder.** UMD sound is ATRAC3plus, which FFmpeg cannot encode. `dvd2umd` uses [atracdenc](https://github.com/dcherednik/atracdenc) with two patches from this repository:
+
+```
+git clone --recursive https://github.com/dcherednik/atracdenc build/deps/atracdenc
+cd build/deps/atracdenc
+git checkout cb17070 && git submodule update --init --recursive
+git apply ../../../tools/dvd2umd/atracdenc-framesize.patch
+git apply ../../../tools/dvd2umd/atracdenc-gha-loop.patch
+sed -i.bak '/CMAKE_OSX_ARCHITECTURES/d' CMakeLists.txt     # macOS with Homebrew: build for this Mac only
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+cd ../../..
+export ATRACDENC="$PWD/build/deps/atracdenc/build/src/atracdenc"
+```
+
+**3. Look at the DVD, and make a short test.** `--list` shows the titles, and PAL or NTSC. `--seconds 20` converts only the start of each part, to check the result before the full conversion:
+
+```
+./build/host/dvd2umd movie-dvd.iso --list
+./build/host/dvd2umd movie-dvd.iso -o test.iso --seconds 20
+```
+
+**4. Convert the whole disc**, then play it:
+
+```
+./build/host/dvd2umd movie-dvd.iso -o umd/movie.iso --title "My Movie"
+make run ARGS=umd/movie.iso
+```
+
+| Option | What it does |
+|---|---|
+| `--title "Name"` | The name in the library. Without it, the DVD's volume name |
+| `--size MB` | The size to aim for: 1800 by default, about what a UMD holds. A larger size gives a better picture, up to 2500 kbit/s |
+| `--kbps N` | The film's video bit rate, instead of a size |
+| `--work DIR` | Where the work files go. Without it, a folder beside the output, named after it with `.work` at the end |
+
+If a conversion stops, run the same command again and it continues with the steps that are left. Use a new work folder when you change the options or the DVD. When the image plays well, delete the work folder.
+
+To play it on a Vita, copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). Set "Start with" to Disc to see the DVD's menus. Converted full discs have not been tested on a Vita, in Adrenaline or on a PSP yet; if one does not play there, please open an issue.
+
+The [build plan](docs/plan/dvd-to-umd.md) explains how the conversion works and lists its limits.
 
 ## Build
 

@@ -7,7 +7,7 @@
 - DVDs: on macOS and Windows the pictures ran 64 ms ahead of the sound. They now match.
 - DVDs: a picture that comes up to 60 ms late is shown instead of dropped, as on UMDs.
 - DVDs: a title with several camera angles could read its last part for ever instead of ending.
-- `dvd2umd`, a command-line tool in the source (not in the downloads), converts an unencrypted DVD into a UMD Video image, with its menus. It has not been tested on a Vita yet.
+- `dvd2umd`, a command-line tool in the source (not in the downloads), converts an unencrypted PAL DVD into a UMD Video image, with its menus. It has not been tested on a Vita yet.
 
 ## v1.2.2 (2026-12-14)
 
