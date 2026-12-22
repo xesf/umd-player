@@ -107,13 +107,13 @@ make run ARGS=umd/movie.iso
 | Option | What it does |
 |---|---|
 | `--title "Name"` | The name in the library. Without it, the DVD's volume name |
-| `--size MB` | The size to aim for: 1800 by default, about what a UMD holds. A larger size gives a better picture, up to 2500 kbit/s |
+| `--size MB` | The size to aim for: 1800 by default, about what a UMD holds. A larger size gives a better picture, up to 2500 kbit/s. For a PSP, keep the image under 2 GB: it is [reported](https://archive.org/details/qros-guide-to-encoding-psp-custom-umd-movies...image-by-cpf) not to play larger ones |
 | `--kbps N` | The film's video bit rate, instead of a size |
 | `--work DIR` | Where the work files go. Without it, a folder beside the output, named after it with `.work` at the end |
 
 If a conversion stops, run the same command again and it continues with the steps that are left. Use a new work folder when you change the options or the DVD. When the image plays well, delete the work folder.
 
-To play it on a Vita, copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). Set "Start with" to Disc to see the DVD's menus. Converted full discs have not been tested on a Vita, in Adrenaline or on a PSP yet; if one does not play there, please open an issue.
+To play it on a Vita, copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). Set "Start with" to Disc to see the DVD's menus. Converted full discs have not been tested on a Vita or in Adrenaline yet, and a first test on a PSP-2000 failed with error 80108786, which we are looking into.
 
 The [build plan](docs/plan/dvd-to-umd.md) explains how the conversion works and lists its limits.
 
