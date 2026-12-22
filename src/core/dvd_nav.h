@@ -76,6 +76,24 @@ enum {
 
 typedef struct dvd_nav dvd_nav;
 
+/* What a command asks for, as dvd_nav_eval reports it. */
+enum {
+    NAV_L_NONE, NAV_L_TOPCELL, NAV_L_NEXTCELL, NAV_L_PREVCELL, NAV_L_TOPPG, NAV_L_NEXTPG, NAV_L_PREVPG,
+    NAV_L_TOPPGC, NAV_L_NEXTPGC, NAV_L_PREVPGC, NAV_L_GOUPPGC, NAV_L_TAILPGC, NAV_L_RSM,
+    NAV_L_PGCN, NAV_L_PTTN, NAV_L_PGN, NAV_L_CN,               /* a1 = number */
+    NAV_L_EXIT,
+    NAV_L_JUMPTT, NAV_L_JUMPVTS_TT,                            /* a1 = ttn */
+    NAV_L_JUMPVTS_PTT,                                         /* a1 = ttn, a2 = pttn */
+    NAV_L_JUMPSS, NAV_L_CALLSS,  /* a1 = 0 FP, 1 VMGM menu, 2 VTSM menu, 3 VMGM PGC; a2 = menu or pgcn;
+                                    a3 = rsm_cell (CallSS) or vts (JumpSS VTSM); a4 = ttn (JumpSS VTSM) */
+    NAV_L_GOTO, NAV_L_BREAK, NAV_L_SETTMPPML                   /* a1 = line, a2 = level */
+};
+typedef struct nav_link {
+    int op;
+    int a1, a2, a3, a4;
+    int hl_bn;                         /* button to highlight, 0 none */
+} nav_link;
+
 dvd_nav *dvd_nav_open(iso_volume *v);            /* reads VIDEO_TS.IFO; NULL if not DVD-Video */
 void dvd_nav_close(dvd_nav *n);
 void dvd_nav_start(dvd_nav *n);                  /* reset registers, go to First Play */
@@ -150,23 +168,6 @@ int dvd_nav_dump(dvd_nav *n);
    says what is wrong). */
 int dvd_nav_disasm(const uint8_t cmd[8], char *buf, size_t size);
 
-/* What a command asks for, as dvd_nav_eval reports it. */
-enum {
-    NAV_L_NONE, NAV_L_TOPCELL, NAV_L_NEXTCELL, NAV_L_PREVCELL, NAV_L_TOPPG, NAV_L_NEXTPG, NAV_L_PREVPG,
-    NAV_L_TOPPGC, NAV_L_NEXTPGC, NAV_L_PREVPGC, NAV_L_GOUPPGC, NAV_L_TAILPGC, NAV_L_RSM,
-    NAV_L_PGCN, NAV_L_PTTN, NAV_L_PGN, NAV_L_CN,               /* a1 = number */
-    NAV_L_EXIT,
-    NAV_L_JUMPTT, NAV_L_JUMPVTS_TT,                            /* a1 = ttn */
-    NAV_L_JUMPVTS_PTT,                                         /* a1 = ttn, a2 = pttn */
-    NAV_L_JUMPSS, NAV_L_CALLSS,  /* a1 = 0 FP, 1 VMGM menu, 2 VTSM menu, 3 VMGM PGC; a2 = menu or pgcn;
-                                    a3 = rsm_cell (CallSS) or vts (JumpSS VTSM); a4 = ttn (JumpSS VTSM) */
-    NAV_L_GOTO, NAV_L_BREAK, NAV_L_SETTMPPML                   /* a1 = line, a2 = level */
-};
-typedef struct nav_link {
-    int op;
-    int a1, a2, a3, a4;
-    int hl_bn;                         /* button to highlight, 0 none */
-} nav_link;
 
 /* A machine with no disc, for testing command evaluation. dvd_nav_play returns 0 on it. */
 dvd_nav *dvd_nav_open_blank(void);
@@ -174,6 +175,49 @@ dvd_nav *dvd_nav_open_blank(void);
 /* Runs one command on the registers without following its link. Returns 0 (no transfer),
    1 (*out has the transfer), or -1 (invalid encoding, run as a no-op). */
 int dvd_nav_eval(dvd_nav *n, const uint8_t cmd[8], nav_link *out);
+
+/* ---- Reading the disc without playing it: dvd2umd converts every PGC ---- */
+
+/* A command, decoded. */
+typedef struct nav_ins {
+    int group;
+    int cmp;                 /* 0: unconditional */
+    uint8_t c1;              /* register */
+    uint16_t c2;
+    uint8_t c2imm;
+    int setop;               /* GPRM set in groups 3 to 6, 0 none */
+    uint8_t dst;
+    uint16_t src;
+    uint8_t srcimm;
+    int sys;                 /* group 2: 1 SetSTN, 2 SetNVTMR, 3 SetGPRMMD, 4 SetAMXMD, 6 SetHL_BTNN */
+    uint8_t sysimm;
+    uint8_t flag[3];
+    uint16_t val[3];
+    nav_link link;
+    const char *bad;         /* why the encoding is invalid */
+} nav_ins;
+
+void dvd_nav_decode(const uint8_t cmd[8], nav_ins *out);
+
+typedef struct nav_pgc {
+    nav_play play;                     /* as dvd_nav_play gives it, first angle */
+    int next, prev, goup;              /* linked PGCs, 0 none */
+    int random;                        /* 0 in order; else a count of programs, bit 7 shuffle */
+    int vts_ttn;                       /* titles: the title set's title number, 0 none */
+    int pgc_cells;                     /* cells in the PGC, with every angle */
+    const uint8_t *cell_index;         /* PGC cell number (1-based) -> index into play.cells */
+    const uint8_t *cmd;                /* pre, then post, then cell commands, 8 bytes each */
+    int npre, npost, ncmd;
+} nav_pgc;
+
+int dvd_nav_vts_count(const dvd_nav *n);
+int dvd_nav_pgc_count(dvd_nav *n, nav_domain d, int vtsn);
+/* Reads a PGC (NAV_FP: the First Play PGC). The pointers are valid until the next call; call
+   dvd_nav_start before playing again. Returns 0, or -1 if it does not exist. */
+int dvd_nav_pgc(dvd_nav *n, nav_domain d, int vtsn, int pgcn, nav_pgc *out);
+int dvd_nav_menu_pgc(dvd_nav *n, nav_domain d, int vtsn, int type);     /* entry PGC, 0 none */
+int dvd_nav_title(const dvd_nav *n, int ttn, int *vtsn, int *vts_ttn);  /* 0, or -1 */
+int dvd_nav_chapter(dvd_nav *n, int vtsn, int vts_ttn, int pttn, int *pgcn, int *pgn);
 
 /* A copy of the machine's state (registers, position, resume point), to try a button and come
    back: dvd2umd's menu crawl. Restore only into the machine that made it. free() it. */

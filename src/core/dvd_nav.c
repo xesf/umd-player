@@ -125,23 +125,7 @@ static uint32_t bcd_ms(const uint8_t *p)
 
 /* ---- Instructions ---- */
 
-typedef struct ins {
-    int group;
-    int cmp;                 /* 0: unconditional */
-    uint8_t c1;              /* register */
-    uint16_t c2;
-    uint8_t c2imm;
-    int setop;               /* GPRM set in groups 3 to 6, 0 none */
-    uint8_t dst;
-    uint16_t src;
-    uint8_t srcimm;
-    int sys;                 /* group 2: 1 SetSTN, 2 SetNVTMR, 3 SetGPRMMD, 4 SetAMXMD, 6 SetHL_BTNN */
-    uint8_t sysimm;
-    uint8_t flag[3];
-    uint16_t val[3];
-    nav_link link;
-    const char *bad;         /* why the encoding is invalid */
-} ins;
+typedef nav_ins ins;
 
 static int valid_reg(int r) { return r < 16 || (r >= 0x80 && r < 0x98); }
 
@@ -584,7 +568,7 @@ static uint32_t rnd(dvd_nav *n)
     n->rng ^= n->rng << 13;
     n->rng ^= n->rng >> 17;
     n->rng ^= n->rng << 5;
-    return n->rng;
+    return n->rng & 0x7FFFFFFFu;       /* as the converted menus' script draws them, in signed integers */
 }
 
 static void gset(dvd_nav *n, const ins *I)
@@ -1377,6 +1361,76 @@ dvd_nav *dvd_nav_open(iso_volume *v)
     return n;
 }
 
+/* ---- Reading the disc without playing it ---- */
+
+static void fill(dvd_nav *n, nav_play *o);
+
+void dvd_nav_decode(const uint8_t cmd[8], nav_ins *out)
+{
+    decode(cmd, out);
+}
+
+int dvd_nav_vts_count(const dvd_nav *n)
+{
+    return n->nvts;
+}
+
+int dvd_nav_pgc_count(dvd_nav *n, nav_domain d, int vtsn)
+{
+    ifo *f = dom_ifo(n, d, vtsn);
+    uint32_t t = f ? pgc_table(n, f, d) : 0;
+    return t ? be16(f->p + t) : 0;
+}
+
+int dvd_nav_pgc(dvd_nav *n, nav_domain d, int vtsn, int pgcn, nav_pgc *out)
+{
+    memset(out, 0, sizeof *out);
+    n->sprm[3] = 1;
+    if (enter_pgc(n, d, vtsn, pgcn, 0) < 0)
+        return -1;
+    fill(n, &out->play);
+    out->next = be16(n->pg.g + 0x9C);
+    out->prev = be16(n->pg.g + 0x9E);
+    out->goup = be16(n->pg.g + 0xA0);
+    out->random = n->pg.g[0xA3];
+    out->vts_ttn = 0;
+    if (d == NAV_VTST) {
+        uint8_t cat;
+        pgc_find(n, d, vtsn, pgcn, &cat);
+        out->vts_ttn = cat & 0x7F;
+    }
+    out->pgc_cells = n->pg.ncells;
+    out->cell_index = n->idx_of;
+    out->cmd = n->pg.cmd;
+    out->npre = n->pg.npre;
+    out->npost = n->pg.npost;
+    out->ncmd = n->pg.ncmd;
+    return 0;
+}
+
+int dvd_nav_menu_pgc(dvd_nav *n, nav_domain d, int vtsn, int type)
+{
+    return menu_find(n, d, vtsn, type);
+}
+
+int dvd_nav_title(const dvd_nav *n, int ttn, int *vtsn, int *vts_ttn)
+{
+    return tt_lookup(n, ttn, vtsn, vts_ttn);
+}
+
+int dvd_nav_chapter(dvd_nav *n, int vtsn, int vts_ttn, int pttn, int *pgcn, int *pgn)
+{
+    ifo *f = vts_get(n, vtsn);
+    uint32_t s;
+    int count;
+
+    if (!f || ptt_entries(f, vts_ttn, &s, &count) < 0 || pttn < 1 || pttn > count)
+        return -1;
+    *pgcn = be16(f->p + s + 4 * (uint32_t)(pttn - 1));
+    *pgn = be16(f->p + s + 4 * (uint32_t)(pttn - 1) + 2);
+    return 0;
+}
+
 struct dvd_nav_snap {
     dvd_nav n;
 };
@@ -1548,14 +1602,13 @@ int dvd_nav_play(dvd_nav *n, nav_play *out)
             n->ctx = n->state == ST_PRE ? CTX_PRE : CTX_POST;
             r = n->state == ST_PRE ? run(n, n->pg.cmd, n->pg.npre, w, &l)
                                    : run(n, n->pg.cmd ? n->pg.cmd + 8 * n->pg.npre : NULL, n->pg.npost, w, &l);
+            if (r == 1)                 /* a CallSS keeps the resume point by this context */
+                r = apply(n, &l) < 0 ? -1 : 1;
             n->ctx = CTX_NONE;
             if (r < 0)
                 return -1;
-            if (r == 1) {
-                if (apply(n, &l) < 0)
-                    return -1;
+            if (r == 1)
                 continue;
-            }
             if (n->state == ST_PRE)
                 n->state = n->ncells ? ST_PLAY : ST_POST;
             else
@@ -1612,12 +1665,12 @@ int dvd_nav_cell_done(dvd_nav *n, int cell, int *next_cell)
         n->ctx = CTX_CELL;
         n->entered = 0;
         r = run(n, n->pg.cmd + 8 * (n->pg.npre + n->pg.npost + c - 1), 1, w, &l);
+        if (r == 1)
+            r = apply(n, &l) < 0 ? -1 : 1;
         n->ctx = CTX_NONE;
         if (r < 0)
             return -1;
         if (r == 1) {
-            if (apply(n, &l) < 0)
-                return -1;
             if (n->state == ST_PLAY && !n->entered) {
                 *next_cell = n->cell;
                 return 1;
