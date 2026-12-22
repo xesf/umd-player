@@ -28,7 +28,8 @@ To check:
 - [ ] The Vita's decoder and the disc reads keep up at 1.5x (45 pictures a second on a 30 fps disc).
 - [ ] Subtitles stay in time at every speed (they are shown by the same clock as the pictures; not yet watched).
 - [x] Sound and pictures stay together at every speed, with Screen sync on Display and on Audio (`playtest`: at most 22 ms apart after a change, then closing).
-- [ ] The same by eye and ear on a real screen.
+- [x] The stretched sound, by ear: samples from a film at each speed sound fine.
+- [ ] Sound and pictures together, by eye on a real screen.
 
 ## Options panel like the PSP's △ menu (issue #3)
 
