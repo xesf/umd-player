@@ -21,7 +21,7 @@ Steps, one commit each:
 - [ ] Check it on Android and macOS with the `fps:` and `sync:` log lines. So far it has run only in the headless `playtest`, with a simulated 60.17 Hz screen.
 - [x] The DVD player.
 - [x] The Speed row, the time bar label, the manual and `docs/manual.md`.
-- [ ] Release v1.3.0.
+- [x] Release v1.3.0 (2026-12-22).
 
 To check:
 
