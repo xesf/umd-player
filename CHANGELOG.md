@@ -1,5 +1,13 @@
 # Changelog
 
+## Not released yet
+
+- Speed, a new row in the options panel: a movie plays at 0.5x, 0.75x, 1x, 1.25x or 1.5x, on UMDs and DVDs, with voices and music at their own pitch. The time bar shows the speed when it is not 1x. Disc menus, intros and interactive discs always play at 1x, and the speed goes back to 1x when the movie is left. Requested in issue #3.
+- The options panel has a Picture row that opens a list with Screen, Scanlines and Screen sync, so the panel is shorter with the new Speed row.
+- DVDs: on macOS and Windows the pictures ran 64 ms ahead of the sound. They now match.
+- DVDs: a picture that comes up to 60 ms late is shown instead of dropped, as on UMDs.
+- DVDs: a title with several camera angles could read its last part for ever instead of ending.
+
 ## v1.2.2 (2026-12-14)
 
 - Windows: in a large or full-screen window the top of the picture could show the next picture over the old one, like tearing, and the movie could stutter. The picture is now copied to the window just after the desktop compositor has read it, so the copy has a whole refresh to finish. On screens over 90 Hz the frame loop waits until the refresh it aims for, so a frame that takes long no longer puts the next one late.

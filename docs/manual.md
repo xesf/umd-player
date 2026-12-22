@@ -114,7 +114,11 @@ The time bar shows the disc's name, the position and the length. It appears when
 
 ![The options panel](manual/player-options.png)
 
-The options panel (△) changes the audio and subtitle tracks while the movie plays, the volume boost, the screen mode, scanlines (thin dark lines across the picture, like an old TV; off by default, and kept for every disc), Screen sync, and the chapter. It also shows the date, time and battery. Use Up and Down to choose a row and Left and Right to change it. On the chapter row, ✕ jumps to the chosen chapter. ○ or △ closes the panel.
+The options panel (△) changes the audio and subtitle tracks while the movie plays, the volume boost, the speed, the picture, and the chapter. It also shows the date, time and battery. Use Up and Down to choose a row and Left and Right to change it. On the chapter row, ✕ jumps to the chosen chapter. ○ or △ closes the panel.
+
+The Picture row opens a list of its own with ✕ or Right: the screen mode, scanlines (thin dark lines across the picture, like an old TV; off by default, and kept for every disc), and Screen sync. ○ goes back to the panel. For a DVD, the panel has a Screen row instead.
+
+Speed plays the movie at 0.5x, 0.75x, 1x, 1.25x or 1.5x. Voices keep their own pitch. The time bar shows the speed when it is not 1x. The disc's menus, intros, and interactive movies always play at 1x. The speed is not saved: when you leave the movie, it goes back to 1x.
 
 Volume boost makes a quiet disc louder: +1, +2 and +3 are 3, 6 and 9 dB louder. A limiter keeps the loud moments under full scale, so quiet speech gets louder while explosions do not distort. It is kept for every disc, and works on DVDs too.
 
@@ -135,7 +139,7 @@ Screen sync chooses what paces the movie, and is kept for every disc:
 | Where | What to do |
 |---|---|
 | Library | Drag up or down to move through the discs. Tap a disc above or below to select it, and the selected disc to play it. Tap a letter on the right edge to jump to it. Tap Settings at the bottom right; on phones and tablets also Info (the disc's name and resume point, as Select), Manual, and Back inside a folder. |
-| Settings and options panel | Tap a row to choose it, tap its value (the right part of the row) to change it, and tap outside the panel to close it. |
+| Settings and options panel | Tap a row to choose it, tap its value (the right part of the row) to change it, tap Picture to open its list, and tap outside the panel to close it. |
 | During a movie | Tap to show or hide the time bar. While it shows, slide along it and lift your finger to jump there, or tap the pause icon to pause or play. |
 | Double tap during a movie | On the left or right third of the screen: back or forward 10 seconds. In the middle: pause or play. |
 | Disc menus | Tap an item to choose it. Swipe to move, as with the D-pad. |

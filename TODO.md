@@ -16,30 +16,29 @@ How it works:
 
 Steps, one commit each:
 
-- [ ] The stretcher, with a test that checks a tone keeps its pitch and comes out at the right length at each speed.
-- [ ] The UMD player, checked on Android and macOS with the `fps:` and `sync:` log lines.
-- [ ] The DVD player.
-- [ ] The Speed row, the time bar label, the manual and `docs/manual.md`; then release v1.3.0.
+- [x] The stretcher, with a test that checks a tone keeps its pitch and comes out at the right length at each speed (`tempotest`).
+- [x] The UMD player.
+- [ ] Check it on Android and macOS with the `fps:` and `sync:` log lines. So far it has run only in the headless `playtest`, with a simulated 60.17 Hz screen.
+- [x] The DVD player.
+- [x] The Speed row, the time bar label, the manual and `docs/manual.md`.
+- [ ] Release v1.3.0.
 
 To check:
 
 - [ ] The Vita's decoder and the disc reads keep up at 1.5x (45 pictures a second on a 30 fps disc).
-- [ ] Subtitles stay in time at every speed.
-- [ ] Sound and pictures stay together at every speed, with Screen sync on Display and on Audio.
+- [ ] Subtitles stay in time at every speed (they are shown by the same clock as the pictures; not yet watched).
+- [x] Sound and pictures stay together at every speed, with Screen sync on Display and on Audio (`playtest`: at most 22 ms apart after a change, then closing).
+- [ ] The same by eye and ear on a real screen.
 
 ## Options panel like the PSP's △ menu (issue #3)
 
-△ already opens the options panel: audio, volume boost, subtitles, screen, scanlines, Screen sync and chapter. A Speed row makes eight rows, about 24 px too tall for a touch screen even with the shorter rows.
+△ already opens the options panel: audio, volume boost, subtitles, screen, scanlines, Screen sync and chapter. A Speed row would have made eight rows, about 24 px too tall for a touch screen even with the shorter rows, so three of them moved into a Picture list.
 
 - [ ] Ask the reporter of issue #3 which PSP menu items they miss (the PSP also had A-B repeat and a display-info view). Do not post without asking the maintainer first.
-- [ ] Group screen, scanlines and Screen sync into one Picture row that opens its own short list, so the main panel keeps 5 or 6 rows: audio, volume, subtitles, speed, picture, chapter. Making the panel scroll is the fallback, but it hides rows.
-- [ ] Do this together with the Speed row, in v1.3.0.
+- [x] Screen, scanlines and Screen sync grouped into one Picture row that opens its own list. The main panel has 6 rows: audio, volume, subtitles, speed, picture, chapter. DVDs keep a Screen row, since they have no scanlines or Screen sync.
 
 ## Waiting for a test
 
 - [ ] Windows: v1.2.2 fixes the stutter and the strip at the top of the picture in large and full-screen windows. Waiting for the user who reported it to confirm. If it still happens, ask for `%APPDATA%\umdplayer\log.txt` and the screen's refresh rate.
 - [ ] Screen sync on Windows, Linux (Steam Deck) and the Vita: built, but not yet tested on the hardware.
-
-## Docs
-
-- [ ] `docs/manual/player-options.png` is out of date: it does not show the Volume boost and Screen sync rows.
+- [ ] `dvd2umd`: the two full-disc images on the Vita, in umdplayer and in Adrenaline (see [docs/plan/dvd-to-umd.md](docs/plan/dvd-to-umd.md)).

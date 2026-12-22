@@ -43,14 +43,16 @@ On Android 8.0 and later, see [UMD Player on Android](docs/android.md): install 
 | Left stick | Scroll the list, faster the further you push | | |
 | Left, Right | | Back or forward 10 s; hold to rewind or fast-forward | Change the value |
 | L, R | | Previous or next title on the disc (episodes, extras) | |
-| Cross | Play the disc, or open a folder | Pause or play | Go to the chosen chapter |
+| Cross | Play the disc, or open a folder | Pause or play | Go to the chosen chapter, or open the Picture list |
 | Square | Play the disc from the start | Next screen mode | |
 | Triangle | Settings | Options panel | Close it |
-| Circle | Back out of a folder | Back to the library (with disc menus: the disc's menu) | Close it |
+| Circle | Back out of a folder | Back to the library (with disc menus: the disc's menu) | Close it, or go back from the Picture list |
 | Start | | Pause or play | |
 | Select | Show or hide the disc's name and resume point | Time bar (with disc menus: back to the library) | |
 
-The options panel's Screen sync row chooses what paces a movie. With Display, the default, pictures change on a steady beat of the screen's refreshes, and the sound plays up to 1% faster or slower to match (the screen and the disc rarely run at exactly the same rate). With Audio, the sound plays at its own speed and the pictures follow it, which on most screens holds a picture one refresh longer every few seconds. Display needs the screen's refreshes: on Linux the app reads them from `/dev/dri`, and without access to it uses Audio.
+The options panel's Speed row plays the movie at 0.5x to 1.5x, with voices at their own pitch. It goes back to 1x when you leave the movie.
+
+Screen sync, in the options panel's Picture list, chooses what paces a movie. With Display, the default, pictures change on a steady beat of the screen's refreshes, and the sound plays up to 1% faster or slower to match (the screen and the disc rarely run at exactly the same rate). With Audio, the sound plays at its own speed and the pictures follow it, which on most screens holds a picture one refresh longer every few seconds. Display needs the screen's refreshes: on Linux the app reads them from `/dev/dri`, and without access to it uses Audio.
 
 On the touch screen, a tap shows or hides the time bar; slide along it and lift your finger to jump there. On Android the bar also has an Options button, and a double tap goes 10 seconds back or forward; see [UMD Player on Android](docs/android.md).
 
