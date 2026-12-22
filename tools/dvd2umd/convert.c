@@ -163,8 +163,9 @@ static int load_cells(const job *j, clip *c)
     c->subs_seen = subs;
     c->interlaced = lace;
     for (int i = 0; i < n; i++) {
-        unsigned first;
-        if (fscanf(f, "%u %u %u", &first, &c->cells[i].frame, &c->cells[i].frames) != 3 || first != c->cells[i].first)
+        unsigned first, last;
+        if (fscanf(f, "%u %u %u %u", &first, &last, &c->cells[i].frame, &c->cells[i].frames) != 4 ||
+            first != c->cells[i].first || last != c->cells[i].last)
             die("the work folder is from another run: delete", path);
     }
     fclose(f);
@@ -266,7 +267,7 @@ void clip_extract(job *j, clip *c)
     fprintf(f, "%d %u %d %x %x %x %x %llx\n", c->ncells, c->frames, c->interlaced, c->audio_seen, c->dts_seen, c->lpcm_seen,
             c->mpeg_seen, (unsigned long long)c->subs_seen);
     for (int k = 0; k < c->ncells; k++)
-        fprintf(f, "%u %u %u\n", c->cells[k].first, c->cells[k].frame, c->cells[k].frames);
+        fprintf(f, "%u %u %u %u\n", c->cells[k].first, c->cells[k].last, c->cells[k].frame, c->cells[k].frames);
     if (fclose(f) != 0)
         die("write error in", part);
     finish_file(part, path);
@@ -345,6 +346,8 @@ void clip_audio_encode(job *j, clip *c)
                 argv[n++] = "-downmix";
                 argv[n++] = "stereo";
             }
+            argv[n++] = "-reinit_filter";    /* as for the pictures: one filter chain for the whole clip */
+            argv[n++] = "0";
             argv[n++] = "-copyts";
             if (c->frames <= LONG_CLIP) {    /* a stream can start far into a clip of many cells */
                 argv[n++] = "-probesize";
@@ -424,7 +427,9 @@ void clip_video_encode(job *j, clip *c, int kbps, const uint32_t *marks, int nma
     snprintf(vf, sizeof(vf), "fps=25:start_time=1,tpad=stop=-1:stop_mode=clone,%sscale=720:480:flags=lanczos,setfield=prog,"
              "format=yuv420p", c->interlaced ? "bwdif=mode=send_frame:parity=auto," : "");
     for (int pass = 1; pass <= passes; pass++) {
-        char *dec[] = {"ffmpeg", "-nostdin", "-v", "error", "-copyts", "-i", vob, "-map", "0:v:0", "-an", "-sn", "-vf", vf,
+        /* reinit_filter 0: the colour label can change from cell to cell, and FFmpeg would build the
+           filters anew, with fps starting again at the clip's start */
+        char *dec[] = {"ffmpeg", "-nostdin", "-v", "error", "-reinit_filter", "0", "-copyts", "-i", vob, "-map", "0:v:0", "-an", "-sn", "-vf", vf,
                        "-fps_mode", "passthrough", "-frames:v", count, "-f", "yuv4mpegpipe", "-", NULL};
         char *enc[64];
         int n = 0;
