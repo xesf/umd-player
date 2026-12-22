@@ -110,7 +110,8 @@ static int from_substream(int sub) { return sub >= 0x80 ? sub - 0x80 : -1; }
 static void start(disc *d, int title, int chapter, uint64_t pos)
 {
     player_options opt = {.iso_path = d->path, .title = title - 1, .audio = d->audio, .menu = 1, .chapter = chapter,
-                          .start_pts = pos, .subtitle = to_substream(d->subtitle), .one_chapter = d->one_chapter};
+                          .start_pts = pos, .subtitle = to_substream(d->subtitle), .one_chapter = d->one_chapter,
+                          .interactive = menu_interactive(d->m)};
 
     player_close(d->pl);
     d->pl = player_open(&opt);

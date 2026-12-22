@@ -55,10 +55,14 @@ void soundlog_add(soundlog *l, int frames, double rate, double speed)
 
 double soundlog_at(const soundlog *l, uint64_t played, double *speed)
 {
+    uint32_t last = (l->first + l->count - 1) % SOUNDLOG_MARKS;
+
     if (speed)
-        *speed = l->count ? l->mark[(l->first + l->count - 1) % SOUNDLOG_MARKS].speed : 1.0;
-    if (played >= l->out || !l->count)
+        *speed = l->count ? l->mark[last].speed : 1.0;
+    if (!l->count)
         return l->src;
+    if (played >= l->out)
+        return l->src + (double)(played - l->out) * l->mark[last].rate;
     for (uint32_t i = l->count; i-- > 0;) {
         uint32_t k = (l->first + i) % SOUNDLOG_MARKS;
         if (l->mark[k].out <= played) {

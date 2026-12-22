@@ -32,7 +32,8 @@ void soundlog_reset(soundlog *l);
 /* The next frames given play the source from l->src on at rate. */
 void soundlog_add(soundlog *l, int frames, double rate, double speed);
 /* The source frame heard once played frames of those given have been heard; *speed (may be
-   NULL) gets the speed it was given at. Past the last frame given, it is the source's next. */
+   NULL) gets the speed it was given at. Past the last frame given it goes on at the same rate: the
+   Vita's count starts with a buffer still queued from before. */
 double soundlog_at(const soundlog *l, uint64_t played, double *speed);
 
 /* ---- the stretcher ---- */

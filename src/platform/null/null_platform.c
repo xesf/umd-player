@@ -347,7 +347,16 @@ int plat_keyboard_ui(void) { return getenv("UMD_KEY_HINTS") != NULL; }
 
 /* Tests see the touch screen's bigger rows and buttons with UMD_TOUCH_UI set. */
 int plat_touch_ui(void) { return getenv("UMD_TOUCH_UI") != NULL; }
-int plat_display_clock(uint64_t *count, double *period_us) { (void)count; (void)period_us; return 0; }
+/* Tests get a screen of that many refreshes a second with UMD_DISPLAY_HZ set; none otherwise. */
+int plat_display_clock(uint64_t *count, double *period_us)
+{
+    const char *hz = getenv("UMD_DISPLAY_HZ");
+    if (!hz || atof(hz) <= 0)
+        return 0;
+    *period_us = 1e6 / atof(hz);
+    *count = (uint64_t)((double)plat_time_us() / *period_us);
+    return 1;
+}
 
 int null_touch_down, null_touch_x, null_touch_y;
 int plat_touch(int *x, int *y)

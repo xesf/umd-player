@@ -21,6 +21,7 @@
 #include "settings.h"
 #include "screen.h"
 #include "sfx.h"
+#include "tempo.h"
 
 #define VQ_BYTES      (4 * 1024 * 1024)  /* queued video access units */
 #define VQ_MAX        512
@@ -49,7 +50,6 @@
 #define TOAST_US      2500000
 #define SCRUB_DELAY   400000             /* us left or right is held before scrubbing starts */
 #define DETECT_US     5000000            /* border detection interval */
-#define MENU_ROWS     7
 #define CATCH_UP      5400               /* 90 kHz: a picture this late is still shown, not dropped (60 ms) */
 #define LATE_TICKS    4050               /* a picture shown this late counts as running late (45 ms) */
 #define CALM_US       30000000           /* clean playback before going back to the lower CPU speed */
@@ -57,7 +57,9 @@
 #define MIN_TITLE     (60 * 90000)       /* L and R skip shorter titles: menus, logos, warnings */
 #define RESUME_TAIL   (30 * 90000)       /* within 30 s of the end, start over next time */
 #define PTS_REORDER   90000              /* the reader stops this far past a title's end */
-enum { ROW_AUDIO, ROW_VOLUME, ROW_SUBTITLES, ROW_SCREEN, ROW_SCANLINES, ROW_SYNC, ROW_CHAPTER };
+/* The options panel, and the list its Picture row opens. */
+enum { ROW_AUDIO, ROW_VOLUME, ROW_SUBTITLES, ROW_SPEED, ROW_PICTURE, ROW_CHAPTER, MENU_ROWS };
+enum { PIC_SCREEN, PIC_SCANLINES, PIC_SYNC, PIC_ROWS };
 
 enum { AU_PENDING, AU_READY, AU_DROP };
 
@@ -141,13 +143,13 @@ struct player {
     int power_full;                  /* stay at full CPU speed: playback ran short or late at the lower one */
     uint64_t late_us;                /* when playback last ran late or short */
     uint64_t calm_us;                /* clean playback needed to drop back to the lower speed */
-    uint64_t silence_frames;         /* frames of silence the callback produced: not on the clock */
+    soundlog log;                    /* what the callback gave since the clock's start: the clock reads it */
+    tempo tempo;                     /* the time stretch, on while the speed is not 1x */
     /* Screen sync (display_clock): the callback reads the sound at ds_ratio frames per frame
        it plays, between samples where it falls (rs_frac past pcm_read, rs_prev before it). */
     int ds_on;
     double ds_ratio, rs_frac;
     int16_t rs_prev[2];
-    uint64_t rs_out, rs_in;          /* frames played and sound frames read since the clock's start */
 
     /* Reader thread only. */
     plat_thread *reader;
@@ -189,6 +191,7 @@ struct player {
     uint32_t osd_id, osd_shown_id;
     int osd_dirty_from, osd_dirty_to;
     int menu_open, menu_row, menu_chapter;
+    int menu_picture, menu_pic_row;  /* the Picture list is open in the panel's place; its row */
     char toast[64];
     icon_id toast_icon;
     uint64_t toast_until;
@@ -196,6 +199,7 @@ struct player {
     int leave;                       /* circle: back to the library */
     int intro, skipped;              /* player_options.intro; × skipped it */
     int menu_mode, menu_request;     /* player_options.menu; Circle asked for the disc menu */
+    int interactive;                 /* player_options.interactive */
     int menu_short;                  /* a short title in menu mode: always Fit */
     int video_drained;               /* the decoder gave up its last pictures at the stream's end */
     int hold;                        /* player_set_hold: nothing is presented */
@@ -226,6 +230,8 @@ struct player {
     uint64_t audio_base_played;      /* plat_audio_played() when playback started */
     uint64_t clk_raw, clk_us, clk_last;  /* last audio clock reading, when it changed, last value given */
     uint64_t clk_base;                   /* the steered clock at clk_us */
+    int speed;                           /* the speed the user chose (tempo_speed); the callback reads it */
+    double clk_speed;                    /* the speed of what is heard now: the pictures follow it */
     uint64_t drain_us, drain_pts;        /* when the title's audio ran out, and the clock then */
     uint64_t wall_base_us, wall_base_pts;
     /* Screen sync: the clock moves ds_tick (90 kHz) a refresh from ds_base_pts at refresh
@@ -633,7 +639,6 @@ static int stretch(player *p, int16_t *out, int frames)
             p->pcm_read = (p->pcm_read + 1) % PCM_FRAMES;
             p->pcm_count--;
             p->pcm_consumed++;
-            p->rs_in++;
             n++;
             continue;
         }
@@ -652,11 +657,25 @@ static int stretch(player *p, int16_t *out, int frames)
             p->pcm_read = (p->pcm_read + 1) % PCM_FRAMES;
             p->pcm_count--;
             p->pcm_consumed++;
-            p->rs_in++;
         }
     }
     p->rs_frac = fr < 1.0 ? fr : 0.0;
-    p->rs_out += (uint64_t)frames;
+    return n;
+}
+
+/* Sound from the ring, as it is. Lock held. */
+static int ring_read(void *user, int16_t *out, int frames)
+{
+    player *p = (player *)user;
+    int n = frames < (int)p->pcm_count ? frames : (int)p->pcm_count;
+
+    for (int i = 0; i < n; i++) {
+        out[i * 2] = p->pcm[(p->pcm_read + i) % PCM_FRAMES * 2];
+        out[i * 2 + 1] = p->pcm[(p->pcm_read + i) % PCM_FRAMES * 2 + 1];
+    }
+    p->pcm_read = (p->pcm_read + n) % PCM_FRAMES;
+    p->pcm_count -= n;
+    p->pcm_consumed += (uint64_t)n;
     return n;
 }
 
@@ -666,19 +685,25 @@ static void audio_fill(void *user, int16_t *out, int frames)
     int n = 0;
 
     plat_mutex_lock(p->lock);
-    if (p->audio_started && p->ds_on) {
-        n = stretch(p, out, frames);
-    } else if (p->audio_started) {
-        n = frames < (int)p->pcm_count ? frames : (int)p->pcm_count;
-        for (int i = 0; i < n; i++) {
-            out[i * 2] = p->pcm[(p->pcm_read + i) % PCM_FRAMES * 2];
-            out[i * 2 + 1] = p->pcm[(p->pcm_read + i) % PCM_FRAMES * 2 + 1];
+    if (p->audio_started) {
+        double speed = tempo_speed(p->speed), ratio = p->ds_on ? p->ds_ratio : 1.0;
+        int k;
+
+        if (speed != 1.0 || p->tempo.on) {
+            n = tempo_read(&p->tempo, &p->log, out, frames, speed, ratio, p->eof, ring_read, p);
+            if (n > 0) {                          /* stretch goes on from this sound */
+                p->rs_prev[0] = out[n * 2 - 2];
+                p->rs_prev[1] = out[n * 2 - 1];
+            }
+            p->rs_frac = 0;
         }
-        p->pcm_read = (p->pcm_read + n) % PCM_FRAMES;
-        p->pcm_count -= n;
-        p->pcm_consumed += (uint64_t)n;
+        if (n < frames && !p->tempo.on) {
+            k = p->ds_on ? stretch(p, out + n * 2, frames - n) : ring_read(p, out + n * 2, frames - n);
+            soundlog_add(&p->log, k, ratio, 1.0);
+            n += k;
+        }
+        soundlog_add(&p->log, frames - n, 0, speed);
     }
-    p->silence_frames += frames - n;
     if (p->audio_started && n < frames && !p->eof)
         p->underruns++;
     plat_cond_broadcast(p->cond);
@@ -839,16 +864,16 @@ static int display_sync_choice(const player *p, double *tick, double *speed)
 static int display_clock(player *p, uint64_t *now)
 {
     uint64_t played, vc;
-    double per, content, raw, est, err, adj;
+    double per, content, raw, est, err, adj, speed;
 
     if (!p->audio_started || !plat_display_clock(&vc, &per))
         return 0;
     played = plat_audio_played();
     played = played > p->audio_base_played ? played - p->audio_base_played : 0;
     plat_mutex_lock(p->lock);
-    content = (double)p->rs_in + p->rs_frac - ((double)p->rs_out - (double)played) * p->ds_ratio;
+    content = soundlog_at(&p->log, played, &speed);
     plat_mutex_unlock(p->lock);
-    raw = (double)p->pcm_first_pts + (content > 0 ? content : 0) * 90000.0 / AUDIO_RATE;
+    raw = (double)p->pcm_first_pts + content * 90000.0 / AUDIO_RATE;
     if (!p->ds_base_set && played < AUDIO_RATE / 4) {
         /* the sound is starting (an output takes 50 to 150 ms, and its count moves in steps
            meanwhile): the pictures follow it for a quarter second played, then the refreshes
@@ -860,17 +885,23 @@ static int display_clock(player *p, uint64_t *now)
         /* the pictures due half a refresh after the refresh that shows them: far from either */
         double base = raw;
         if (p->frame_count > 0) {
-            double ph = fmod((double)p->frames[0].pts - raw, p->ds_tick);
+            double step = p->ds_tick * speed, ph = fmod((double)p->frames[0].pts - raw, step);
             if (ph < 0)
-                ph += p->ds_tick;
-            base = raw + ph - p->ds_tick / 2;
+                ph += step;
+            base = raw + ph - step / 2;
         }
         p->ds_base_pts = base;
         p->ds_base_v = p->ds_last_v = vc;
         p->ds_err = 0;
         p->ds_base_set = 1;
+        p->clk_speed = speed;
     }
-    est = p->ds_base_pts + (double)(vc - p->ds_base_v) * p->ds_tick;
+    est = p->ds_base_pts + (double)(vc - p->ds_base_v) * p->ds_tick * p->clk_speed;
+    if (speed != p->clk_speed) {             /* the sound heard has changed speed: so do the pictures */
+        p->ds_base_pts = est;
+        p->ds_base_v = vc;
+        p->clk_speed = speed;
+    }
     if (vc != p->ds_last_v) {
         /* once a refresh: the speed from the measured period, and the pull */
         p->ds_last_v = vc;
@@ -897,10 +928,17 @@ static int display_clock(player *p, uint64_t *now)
     return 1;
 }
 
+/* What us microseconds are on the movie's time (90 kHz) at the speed heard. */
+static uint64_t movie_ticks(const player *p, uint64_t us)
+{
+    return p->clk_speed == 1.0 ? us * 9 / 100 : (uint64_t)((double)us * 0.09 * p->clk_speed);
+}
+
 /* The playback clock in 90 kHz. Audio drives it; without audio, wall time does. */
 static int clock_now(player *p, uint64_t *now)
 {
     uint64_t played, raw, est, t;
+    double speed;
     int drained;
 
     if (p->has_audio && p->ds_on)
@@ -911,9 +949,8 @@ static int clock_now(player *p, uint64_t *now)
         played = plat_audio_played();
         played = played > p->audio_base_played ? played - p->audio_base_played : 0;
         plat_mutex_lock(p->lock);
-        played = played > p->silence_frames ? played - p->silence_frames : 0;
-        raw = p->pcm_first_pts + played * 90000 / AUDIO_RATE;
-        drained = p->eof && p->pcm_count == 0;
+        raw = p->pcm_first_pts + (uint64_t)(soundlog_at(&p->log, played, &speed) * 90000 / AUDIO_RATE);
+        drained = p->eof && p->pcm_count == 0 && !tempo_left(&p->tempo);
         plat_mutex_unlock(p->lock);
         /* The platform reports played audio in buffer-sized steps (about 21 ms on the Vita).
            The clock runs on the system timer and is steered toward each step by a sixteenth
@@ -922,16 +959,21 @@ static int clock_now(player *p, uint64_t *now)
            vblanks each. A difference over 100 ms (a start, a pause) restarts it, and it runs
            at most 2 CLOCK_LEAD ahead of the sound, should the sound stop. */
         t = plat_time_us();
+        if (speed != p->clk_speed) {         /* the sound heard has changed speed: so do the pictures */
+            p->clk_base += movie_ticks(p, t - p->clk_us);
+            p->clk_us = t;
+            p->clk_speed = speed;
+        }
         if (!p->clk_raw || raw != p->clk_raw) {
-            int64_t err = p->clk_raw ? (int64_t)raw - (int64_t)(p->clk_base + (t - p->clk_us) * 9 / 100) : 0;
+            int64_t err = p->clk_raw ? (int64_t)raw - (int64_t)(p->clk_base + movie_ticks(p, t - p->clk_us)) : 0;
             if (!p->clk_raw || err > 9000 || err < -9000)
                 p->clk_base = raw;
             else
-                p->clk_base = (uint64_t)((int64_t)(p->clk_base + (t - p->clk_us) * 9 / 100) + err / 16);
+                p->clk_base = (uint64_t)((int64_t)(p->clk_base + movie_ticks(p, t - p->clk_us)) + err / 16);
             p->clk_us = t;
             p->clk_raw = raw;
         }
-        est = p->clk_base + (t - p->clk_us) * 9 / 100;
+        est = p->clk_base + movie_ticks(p, t - p->clk_us);
         if (est > raw + 2 * CLOCK_LEAD)
             est = raw + 2 * CLOCK_LEAD;
         /* Once the title's audio has all played, the system timer runs the clock on: the last
@@ -943,7 +985,7 @@ static int clock_now(player *p, uint64_t *now)
             p->drain_us = t;
             p->drain_pts = p->clk_last > est ? p->clk_last : est;
         } else {
-            est = p->drain_pts + (t - p->drain_us) * 9 / 100;
+            est = p->drain_pts + movie_ticks(p, t - p->drain_us);
         }
         if (est < p->clk_last)
             est = p->clk_last;
@@ -953,7 +995,13 @@ static int clock_now(player *p, uint64_t *now)
     }
     if (!p->wall_base_us)
         return 0;
-    *now = p->wall_base_pts + (plat_time_us() - p->wall_base_us) * 9 / 100;
+    t = plat_time_us();
+    if (tempo_speed(p->speed) != p->clk_speed) {
+        p->wall_base_pts += movie_ticks(p, t - p->wall_base_us);
+        p->wall_base_us = t;
+        p->clk_speed = tempo_speed(p->speed);
+    }
+    *now = p->wall_base_pts + movie_ticks(p, t - p->wall_base_us);
     return 1;
 }
 
@@ -966,6 +1014,7 @@ static void maybe_start(player *p)
     if (!p->has_audio) {
         p->wall_base_us = plat_time_us();
         p->wall_base_pts = p->frames[0].pts;
+        p->clk_speed = tempo_speed(p->speed);
         return;
     }
     plat_mutex_lock(p->lock);
@@ -978,19 +1027,16 @@ static void maybe_start(player *p)
         p->ds_base_set = 0;
         p->rs_frac = 0;
         p->rs_prev[0] = p->rs_prev[1] = 0;
-        p->rs_out = p->rs_in = 0;
+        /* The clock starts here, as the played count does below. The record starts before the
+           reset, whose first buffers can be filled inside it. */
+        soundlog_reset(&p->log);
+        p->clk_speed = tempo_speed(p->speed);
         p->audio_started = 1;
-        p->silence_frames = 0;
     }
     plat_mutex_unlock(p->lock);
     if (ready && !p->audio_open) {
         plat_audio_reset();
         p->audio_base_played = plat_audio_played();
-        plat_mutex_lock(p->lock);
-        p->silence_frames = 0;
-        p->rs_out = p->rs_in = 0;            /* the clock starts here, as the played count does */
-        p->rs_frac = 0;
-        plat_mutex_unlock(p->lock);
         p->audio_open = 1;
     }
 }
@@ -1036,7 +1082,8 @@ static void restart_reader(player *p, uint64_t target, int audio, int sub)
         p->aq[i].first = p->aq[i].count = 0;
     p->audio_started = 0;
     p->ds_on = 0;
-    p->silence_frames = 0;
+    tempo_reset(&p->tempo);
+    soundlog_reset(&p->log);
     p->min_pts = target;
     while (p->sub_count > 0)
         drop_sub(p);
@@ -1302,13 +1349,20 @@ static int update_subtitle(player *p, uint64_t now)
     return changed;
 }
 
+static void set_row(osd_row *r, icon_id icon, const char *label, const char *value)
+{
+    r->icon = icon;
+    snprintf(r->label, sizeof(r->label), "%s", label);
+    snprintf(r->value, sizeof(r->value), "%s", value);
+}
+
 /* Builds what the OSD should show now. */
 static void build_osd(player *p, osd_view *v)
 {
     uint64_t now = p->scrubbing ? (uint64_t)p->scrub_target : now_or_shown(p), len = p->title->end_pts - p->title->start_pts;
 
     /* While choosing a chapter, the time bar shows where it starts. */
-    if (p->menu_open && p->menu_row == ROW_CHAPTER && p->menu_chapter != current_chapter(p))
+    if (p->menu_open && !p->menu_picture && p->menu_row == ROW_CHAPTER && p->menu_chapter != current_chapter(p))
         now = p->playlist.chapters[p->title->first_chapter + p->menu_chapter].pts;
     char a[24], b[24];
 
@@ -1319,36 +1373,27 @@ static void build_osd(player *p, osd_view *v)
         v->toast_icon = p->toast_icon;
     }
     v->menu_open = p->menu_open;
-    if (p->menu_open) {
+    if (p->menu_open && p->menu_picture) {
+        v->row_count = PIC_ROWS;
+        v->menu_row = p->menu_pic_row;
+        snprintf(v->close_hint, sizeof(v->close_hint), "Back");
+        set_row(&v->rows[PIC_SCREEN], ICON_SCREEN, "Screen", screen_mode_name(p->mode));
+        set_row(&v->rows[PIC_SCANLINES], ICON_SCREEN, "Scanlines", settings_get()->scanlines ? "On" : "Off");
+        set_row(&v->rows[PIC_SYNC], ICON_PLAY, "Screen sync",
+                !settings_get()->sync_display ? "Audio" : p->ds_on ? "Display" : "Display (off)");
+    } else if (p->menu_open) {
         v->row_count = MENU_ROWS;
-        snprintf(v->cross_hint, sizeof(v->cross_hint), "Go to chapter");
+        snprintf(v->cross_hint, sizeof(v->cross_hint), p->menu_row == ROW_PICTURE ? "Open" : "Go to chapter");
         v->menu_row = p->menu_row;
-        v->rows[ROW_AUDIO].icon = ICON_AUDIO;
-        v->rows[ROW_VOLUME].icon = ICON_AUDIO;
-        snprintf(v->rows[ROW_VOLUME].label, sizeof(v->rows[0].label), "Volume boost");
-        snprintf(v->rows[ROW_VOLUME].value, sizeof(v->rows[0].value), "%s",
-                 volume_boost_name(settings_get()->volume_boost));
-        v->rows[ROW_SUBTITLES].icon = ICON_SUBTITLES;
-        v->rows[ROW_SCREEN].icon = ICON_SCREEN;
-        v->rows[ROW_SCANLINES].icon = ICON_SCREEN;
-        v->rows[ROW_SYNC].icon = ICON_PLAY;
-        v->rows[ROW_CHAPTER].icon = ICON_CHAPTERS;
-        snprintf(v->rows[ROW_AUDIO].label, sizeof(v->rows[0].label), "Audio");
-        stream_name(p, UMDV_STREAM_AUDIO, p->has_audio ? p->want_audio : DEMUX_NONE, v->rows[ROW_AUDIO].value,
-                    sizeof(v->rows[0].value));
-        if (!p->has_audio)
-            snprintf(v->rows[ROW_AUDIO].value, sizeof(v->rows[0].value), "None");
-        snprintf(v->rows[ROW_SUBTITLES].label, sizeof(v->rows[0].label), "Subtitles");
-        snprintf(v->rows[ROW_SUBTITLES].value, sizeof(v->rows[0].value), "%s",
-                 stream_name(p, UMDV_STREAM_SUBTITLE, p->sub_sub, a, sizeof(a)));
-        snprintf(v->rows[ROW_SCREEN].label, sizeof(v->rows[0].label), "Screen");
-        snprintf(v->rows[ROW_SCREEN].value, sizeof(v->rows[0].value), "%s", screen_mode_name(p->mode));
-        snprintf(v->rows[ROW_SCANLINES].label, sizeof(v->rows[0].label), "Scanlines");
-        snprintf(v->rows[ROW_SCANLINES].value, sizeof(v->rows[0].value), "%s", settings_get()->scanlines ? "On" : "Off");
-        snprintf(v->rows[ROW_SYNC].label, sizeof(v->rows[0].label), "Screen sync");
-        snprintf(v->rows[ROW_SYNC].value, sizeof(v->rows[0].value), "%s",
-                 !settings_get()->sync_display ? "Audio" : p->ds_on ? "Display" : "Display (off)");
-        snprintf(v->rows[ROW_CHAPTER].label, sizeof(v->rows[0].label), "Chapter");
+        set_row(&v->rows[ROW_AUDIO], ICON_AUDIO, "Audio",
+                p->has_audio ? stream_name(p, UMDV_STREAM_AUDIO, p->want_audio, a, sizeof(a)) : "None");
+        set_row(&v->rows[ROW_VOLUME], ICON_AUDIO, "Volume boost", volume_boost_name(settings_get()->volume_boost));
+        set_row(&v->rows[ROW_SUBTITLES], ICON_SUBTITLES, "Subtitles",
+                stream_name(p, UMDV_STREAM_SUBTITLE, p->sub_sub, a, sizeof(a)));
+        set_row(&v->rows[ROW_SPEED], ICON_FORWARD, "Speed", tempo_name(p->speed));
+        set_row(&v->rows[ROW_PICTURE], ICON_SCREEN, "Picture", screen_mode_name(p->mode));
+        v->rows[ROW_PICTURE].opens = 1;
+        set_row(&v->rows[ROW_CHAPTER], ICON_CHAPTERS, "Chapter", "");
         {
             uint64_t at = p->playlist.chapters[p->title->first_chapter + p->menu_chapter].pts;
             format_time(b, sizeof(b), at > p->title->start_pts ? at - p->title->start_pts : 0);
@@ -1375,16 +1420,17 @@ static void build_osd(player *p, osd_view *v)
     v->show_bar = p->menu_open || plat_time_us() < p->bar_until;
     v->show_options = plat_touch_ui() && !p->menu_open && !p->touch_off && !p->intro && plat_time_us() < p->bar_until;
     if (p->menu_open) {
-        snprintf(v->header, sizeof(v->header), "SETTINGS");   /* as in the library; the time bar names the disc */
-
+        snprintf(v->header, sizeof(v->header), "%s", p->menu_picture ? "PICTURE" : "SETTINGS");   /* as in the library; the time bar names the disc */
     }
     if (v->show_bar) {
         v->paused = p->paused;
         /* The disc's name, not the playlist entry's ("Trailer01", "Feature"). */
-        canvas_text_fit(v->title, sizeof(v->title), p->disc_title[0] ? p->disc_title : p->title->name, 2, 520);
+        canvas_text_fit(v->title, sizeof(v->title), p->disc_title[0] ? p->disc_title : p->title->name, 2,
+                        p->speed == TEMPO_NORMAL ? 520 : 400);
         format_time(a, sizeof(a), now > p->title->start_pts ? now - p->title->start_pts : 0);
         format_time(b, sizeof(b), len);
-        snprintf(v->time_text, sizeof(v->time_text), "%.20s / %.20s", a, b);
+        snprintf(v->time_text, sizeof(v->time_text), "%s%s%.16s / %.16s", p->speed == TEMPO_NORMAL ? "" : tempo_name(p->speed),
+                 p->speed == TEMPO_NORMAL ? "" : "  ", a, b);
         v->progress = len ? (float)(now - p->title->start_pts) / (float)len : 0;
     }
 }
@@ -1573,11 +1619,63 @@ static void probe_borders(player *p)
                  p->active.y, found, PROBES, (unsigned)((plat_time_us() - t0) / 1000));
 }
 
+/* Only the movie changes speed: not the intros, the disc's menus and short clips, nor an
+   interactive disc, whose script counts on the time its videos take. */
+static int speed_allowed(const player *p)
+{
+    return !p->intro && !p->interactive && !p->menu_short;
+}
+
+/* Another speed, from the next sound the callback asks for; the pictures follow once it is
+   heard. It is not kept: the next movie starts at 1x. */
+static void set_speed(player *p, int speed)
+{
+    if (!speed_allowed(p))
+        speed = TEMPO_NORMAL;
+    if (speed < 0 || speed >= TEMPO_SPEEDS || speed == p->speed)
+        return;
+    plat_mutex_lock(p->lock);
+    p->speed = speed;
+    plat_mutex_unlock(p->lock);
+    plat_log("speed: %s\n", tempo_name(speed));
+}
+
 static void open_menu(player *p)
 {
     p->menu_open = 1;
+    p->menu_picture = 0;
     p->menu_row = ROW_AUDIO;
     p->menu_chapter = current_chapter(p);
+}
+
+/* Buttons while the Picture list is open: ○ goes back to the panel, △ closes both. */
+static void picture_input(player *p, uint32_t pressed, int dir)
+{
+    if (pressed & (PLAT_BTN_CIRCLE | PLAT_BTN_TRIANGLE)) {
+        p->menu_picture = 0;
+        p->menu_open = !(pressed & PLAT_BTN_TRIANGLE);
+        return;
+    }
+    if (pressed & PLAT_BTN_UP)
+        p->menu_pic_row = (p->menu_pic_row + PIC_ROWS - 1) % PIC_ROWS;
+    if (pressed & PLAT_BTN_DOWN)
+        p->menu_pic_row = (p->menu_pic_row + 1) % PIC_ROWS;
+    if (!dir)
+        return;
+    switch (p->menu_pic_row) {
+    case PIC_SCREEN: cycle_screen(p, dir); break;
+    case PIC_SCANLINES:
+        settings_get()->scanlines = !settings_get()->scanlines;   /* for every disc, kept */
+        settings_save();
+        p->dirty = 1;
+        break;
+    default:
+        settings_get()->sync_display = !settings_get()->sync_display;   /* for every disc, kept */
+        settings_save();
+        seek_to(p, (int64_t)now_or_shown(p), "sync");     /* the clock starts again the new way */
+        break;
+    }
+    p->toast[0] = 0;        /* the list shows the value already */
 }
 
 /* Buttons while the options panel is open. */
@@ -1585,6 +1683,10 @@ static void menu_input(player *p, uint32_t pressed)
 {
     int dir = (pressed & PLAT_BTN_RIGHT) ? 1 : (pressed & PLAT_BTN_LEFT) ? -1 : 0;
 
+    if (p->menu_picture) {
+        picture_input(p, pressed, dir);
+        return;
+    }
     if (pressed & (PLAT_BTN_CIRCLE | PLAT_BTN_TRIANGLE)) {
         p->menu_open = 0;
         return;
@@ -1593,25 +1695,21 @@ static void menu_input(player *p, uint32_t pressed)
         p->menu_row = (p->menu_row + MENU_ROWS - 1) % MENU_ROWS;
     if (pressed & PLAT_BTN_DOWN)
         p->menu_row = (p->menu_row + 1) % MENU_ROWS;
+    if (p->menu_row == ROW_PICTURE && (dir > 0 || (pressed & PLAT_BTN_CROSS))) {
+        p->menu_picture = 1;
+        p->menu_pic_row = PIC_SCREEN;
+        return;
+    }
     if (dir) {
         switch (p->menu_row) {
         case ROW_AUDIO: cycle_audio(p, dir); break;
         case ROW_SUBTITLES: cycle_subtitles(p, dir); break;
-        case ROW_SCREEN: cycle_screen(p, dir); break;
         case ROW_VOLUME:
             settings_get()->volume_boost = (settings_get()->volume_boost + VOLUME_BOOSTS + dir) % VOLUME_BOOSTS;
             settings_save();                  /* for every disc, kept */
             break;
-        case ROW_SCANLINES:
-            settings_get()->scanlines = !settings_get()->scanlines;   /* for every disc, kept */
-            settings_save();
-            p->dirty = 1;
-            break;
-        case ROW_SYNC:
-            settings_get()->sync_display = !settings_get()->sync_display;   /* for every disc, kept */
-            settings_save();
-            seek_to(p, (int64_t)now_or_shown(p), "sync");     /* the clock starts again the new way */
-            break;
+        case ROW_SPEED: set_speed(p, p->speed + dir); break;   /* stops at the slowest and the fastest */
+        case ROW_PICTURE: break;
         default:
             p->menu_chapter = (p->menu_chapter + dir + p->title->chapter_count) % p->title->chapter_count;
             break;
@@ -1794,6 +1892,8 @@ uint64_t player_switch_title(player *p, int title, int chapter, int audio, int s
     if (!has_stream(p, UMDV_STREAM_AUDIO, audio))
         audio = p->want_audio;
     subtitle = subtitle >= 0 && has_stream(p, UMDV_STREAM_SUBTITLE, subtitle) ? subtitle : DEMUX_NONE;
+    if (!speed_allowed(p))
+        set_speed(p, TEMPO_NORMAL);          /* from the film to a menu */
     plat_log("title \"%s\" (clip %s), in place\n", p->title->name, p->title->clip);
     restart_reader(p, start, audio, subtitle);
     return start > from ? start - from : from - start;
@@ -1862,7 +1962,7 @@ static void toggle_pause(player *p)
     if (p->has_audio)
         plat_audio_pause(p->paused);
     else if (p->wall_base_us && !p->paused)
-        p->wall_base_us = plat_time_us() - (p->shown_pts - p->wall_base_pts) * 100 / 9;
+        p->wall_base_us = plat_time_us() - (uint64_t)((double)(p->shown_pts - p->wall_base_pts) / 0.09 / p->clk_speed);
 }
 
 /* Buttons during playback. */
@@ -1964,11 +2064,16 @@ static void touch_menu(player *p, int x, int y)
     build_osd(p, &v);
     hit = osd_menu_hit(&v, UI_W, UI_H, x, y, &dir);
     if (hit >= 0) {
-        p->menu_row = hit;
+        if (p->menu_picture)
+            p->menu_pic_row = hit;
+        else
+            p->menu_row = hit;
         if (dir)
             menu_input(p, dir > 0 ? PLAT_BTN_RIGHT : PLAT_BTN_LEFT);
     } else if (hit == OSD_HIT_CROSS) {
         menu_input(p, PLAT_BTN_CROSS);
+    } else if (hit == OSD_HIT_CLOSE) {
+        menu_input(p, PLAT_BTN_CIRCLE);
     } else if (hit != OSD_HIT_PANEL) {
         p->menu_open = 0;
     }
@@ -2186,6 +2291,8 @@ player *player_open(const player_options *opt)
     }
     p->intro = opt->intro;
     p->menu_mode = opt->menu;
+    p->interactive = opt->interactive;
+    p->speed = TEMPO_NORMAL;
     if (opt->resume_key) {
         snprintf(p->resume_key, sizeof(p->resume_key), "%s", opt->resume_key);
         have_resume = resume_load(opt->resume_key, &resume) == 0;
@@ -2323,6 +2430,7 @@ static void report_timing(player *p)
     uint32_t n = p->tm.n, avg = 0, p95 = 0, worst = 0, late = p->frames_late - p->tm.late_at_start;
     double nominal = p->sps.num_units_in_tick ? (double)p->sps.time_scale / (2.0 * p->sps.num_units_in_tick) : 0;
 
+    nominal *= tempo_speed(p->speed);
     if (n) {
         uint64_t sum = 0;
         for (uint32_t i = 0; i < n; i++)
@@ -2342,8 +2450,10 @@ static void report_timing(player *p)
                  (double)p->tm.decode_us * 1e6 / (double)span / 1000.0, (double)p->tm.present_us * 1e6 / (double)span / 1000.0,
                  (double)p->tm.update_us * 1e6 / (double)span / 1000.0, p->tm.worst_update_us / 1000.0,
                  p->tm.worst_decode_us / 1000.0, p->tm.worst_present_us / 1000.0, p->tm.worst_save_us / 1000.0, p->tm.worst_detect_us / 1000.0, p->tm.worst_osd_us / 1000.0, p->tm.caught_up,
-                 p->power_full || p->layer ? "full" : "playback", p->has_audio ? "on" : "none",
+                 p->power_full || p->layer || tempo_speed(p->speed) > 1 ? "full" : "playback", p->has_audio ? "on" : "none",
                  (double)(p->shown_pts - p->title->start_pts) / 90000.0);
+    if (p->speed != TEMPO_NORMAL)
+        plat_log("speed: %s\n", tempo_name(p->speed));
     if (span && p->ds_on)
         plat_log("sync: sound at %.3f%% speed, %.1f ms from the pictures\n", (p->ds_ratio - 1.0) * 100.0, p->ds_err / 90.0);
     p->tm.since = now;
@@ -2476,7 +2586,7 @@ int player_update(player *p, uint32_t pressed)
                     p->calm_us = 20 * CALM_US;
                 plat_log("playback ran clean: back to the lower CPU speed\n");
             }
-            plat_set_power(p->power_full || p->layer ? PLAT_POWER_FULL : PLAT_POWER_PLAYBACK);
+            plat_set_power(p->power_full || p->layer || tempo_speed(p->speed) > 1 ? PLAT_POWER_FULL : PLAT_POWER_PLAYBACK);
             memmove(&p->frames[0], &p->frames[best + 1], (size_t)(p->frame_count - best - 1) * sizeof(p->frames[0]));
             p->frame_count -= best + 1;
             update_subtitle(p, now);
@@ -2515,9 +2625,9 @@ int player_update(player *p, uint32_t pressed)
         if (p->frame_count)
             plat_log("stall: queued frames at %.2f .. %.2f s\n", (double)p->frames[0].pts / 90000.0,
                      (double)p->frames[p->frame_count - 1].pts / 90000.0);
-        plat_log("stall: played %llu, base %llu, silence %llu, first pts %.2f s, clk_last %.2f s\n",
+        plat_log("stall: played %llu, base %llu, given %llu, first pts %.2f s, clk_last %.2f s\n",
                  (unsigned long long)plat_audio_played(), (unsigned long long)p->audio_base_played,
-                 (unsigned long long)p->silence_frames, (double)p->pcm_first_pts / 90000.0, (double)p->clk_last / 90000.0);
+                 (unsigned long long)p->log.out, (double)p->pcm_first_pts / 90000.0, (double)p->clk_last / 90000.0);
         /* Still frozen after STALL_RESTART: restart reading a little further on, as a seek would. */
         if (plat_time_us() - p->last_frame_us > STALL_RESTART) {
             p->stall_retries++;
@@ -2546,7 +2656,7 @@ int player_update(player *p, uint32_t pressed)
     }
 
     plat_mutex_lock(p->lock);
-    done = p->eof && p->vq_count == 0 && p->pcm_count == 0;
+    done = p->eof && p->vq_count == 0 && p->pcm_count == 0 && !tempo_left(&p->tempo);
     plat_mutex_unlock(p->lock);
     if (done && p->frame_count == 0) {
         if (!p->ended && next_item(p))

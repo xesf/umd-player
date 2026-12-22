@@ -14,6 +14,7 @@ typedef struct osd_row {
     icon_id icon;
     char label[16];
     char value[48];
+    int opens;                /* the row opens a list of its own: one arrow, and a tap anywhere opens it */
 } osd_row;
 
 typedef struct osd_view {
@@ -23,6 +24,7 @@ typedef struct osd_view {
     char subheader[64];       /* the title being played, when the disc has several */
     osd_row rows[OSD_ROWS];
     char cross_hint[24];      /* what × does in the panel; empty for no hint */
+    char close_hint[16];      /* what ○ does in the panel; empty: "Close" */
     icon_id toast_icon;
     char toast[64];           /* short message, top left; empty for none */
     int show_status;          /* clock and battery, top right */

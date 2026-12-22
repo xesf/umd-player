@@ -30,6 +30,7 @@ typedef struct player_options {
     int chapter;
     uint64_t start_pts;
     int subtitle;
+    int interactive;    /* menus: an interactive disc, which always plays at 1x */
     int one_chapter;    /* menus: end the title where the next chapter starts */
 } player_options;
 

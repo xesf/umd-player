@@ -150,6 +150,11 @@ static int hint_width(icon_id button, const char *text)
     return osd_button_width(button, 1) + 6 + canvas_text_width(text, 1) + 18;
 }
 
+static const char *close_hint(const osd_view *v)
+{
+    return v->close_hint[0] ? v->close_hint : "Close";
+}
+
 int osd_menu_hit(const osd_view *v, int w, int h, int tx, int ty, int *dir)
 {
     int x, y, pw, ph, ry, rh = row_h(v), tp = v->compact ? 12 : LINE, hy, hx;
@@ -163,7 +168,9 @@ int osd_menu_hit(const osd_view *v, int w, int h, int tx, int ty, int *dir)
         int vx = x + pw - PAD - tp - 6 - vw;
 
         if (tx >= vx - tp - 4)
-            *dir = tx < vx + vw / 2 ? -1 : 1;
+            *dir = tx < vx + vw / 2 && !v->rows[i].opens ? -1 : 1;
+        else if (v->rows[i].opens)
+            *dir = 1;
         return i;
     }
     hy = ry + v->row_count * rh + PAD;
@@ -175,7 +182,7 @@ int osd_menu_hit(const osd_view *v, int w, int h, int tx, int ty, int *dir)
         if (tx < hx)
             return OSD_HIT_CROSS;
     }
-    return tx < hx + hint_width(ICON_BUTTON_CIRCLE, "Close") ? OSD_HIT_CLOSE : OSD_HIT_PANEL;
+    return tx < hx + hint_width(ICON_BUTTON_CIRCLE, close_hint(v)) ? OSD_HIT_CLOSE : OSD_HIT_PANEL;
 }
 
 void osd_draw_menu(const osd_view *v, canvas *c)
@@ -209,14 +216,15 @@ void osd_draw_menu(const osd_view *v, canvas *c)
         canvas_text_px(c, x + PAD + icon + 8, ty, tp, TEXT, r->label);
         canvas_text_px(c, vx, ty, tp, VALUE, r->value);
         if (i == v->menu_row) {
-            canvas_text_px(c, vx - tp - 4, ty, tp, VALUE, "<");
+            if (!r->opens)
+                canvas_text_px(c, vx - tp - 4, ty, tp, VALUE, "<");
             canvas_text_px(c, x + pw - PAD - tp, ty, tp, VALUE, ">");
         }
     }
     hx = x + PAD;
     if (v->cross_hint[0])
         hx += osd_draw_hint(c, hx, y + PAD, ICON_BUTTON_CROSS, v->cross_hint);
-    osd_draw_hint(c, hx, y + PAD, ICON_BUTTON_CIRCLE, "Close");
+    osd_draw_hint(c, hx, y + PAD, ICON_BUTTON_CIRCLE, close_hint(v));
     canvas_text(c, x + PAD, y + PAD + 24, 1, TEXT_DIM,
                 plat_touch_ui() ? "Tap a row: choose; tap its value: change" : "Up/Down: choose     Left/Right: change");
 }
@@ -325,7 +333,7 @@ static int band_same(const osd_view *a, const osd_view *b, int band, int cw)
         if (!a->menu_open)
             return 1;
         return a->menu_row == b->menu_row && a->row_count == b->row_count && a->compact == b->compact && strcmp(a->header, b->header) == 0 &&
-               strcmp(a->subheader, b->subheader) == 0 && strcmp(a->cross_hint, b->cross_hint) == 0 &&
+               strcmp(a->subheader, b->subheader) == 0 && strcmp(a->cross_hint, b->cross_hint) == 0 && strcmp(a->close_hint, b->close_hint) == 0 &&
                memcmp(a->rows, b->rows, sizeof(a->rows[0]) * (size_t)(a->row_count < OSD_ROWS ? a->row_count : OSD_ROWS)) == 0;
     default:
         if (a->show_bar != b->show_bar)
