@@ -21,7 +21,7 @@ $(BIN)/umddemux: umddemux.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(C
 $(BIN)/writetest: writetest.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/sfo.c $(CORE)/udf.c $(CORE)/umdv.c $(CORE)/umd_write.c $(CORE)/umd_write.h $(CORE)/umd_mux.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
-$(BIN)/dvd2umd: dvd2umd/main.c dvd2umd/proc_posix.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/dvd_ifo.c $(CORE)/hash.c $(CORE)/mpeg_ps.c $(CORE)/h264.c $(CORE)/umdv.c $(CORE)/umd_mux.c $(CORE)/umd_write.c $(CORE)/iso_write.c dvd2umd/proc.h $(CORE)/umd_mux.h $(CORE)/umd_write.h $(CORE)/iso_write.h | $(BIN)
+$(BIN)/dvd2umd: dvd2umd/main.c dvd2umd/proc_posix.c dvd2umd/menugraph.c $(CORE)/dvd_nav.c $(CORE)/dvd_pci.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/dvd_ifo.c $(CORE)/hash.c $(CORE)/mpeg_ps.c $(CORE)/h264.c $(CORE)/umdv.c $(CORE)/umd_mux.c $(CORE)/umd_write.c $(CORE)/iso_write.c dvd2umd/proc.h dvd2umd/menugraph.h $(CORE)/dvd_nav.h $(CORE)/umd_mux.h $(CORE)/umd_write.h $(CORE)/iso_write.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
 $(BIN)/umdremux: umdremux.c host_source.c $(CORE)/disc_image.c $(CORE)/png.c $(CORE)/iso9660.c $(CORE)/udf.c $(CORE)/umdv.c $(CORE)/mpeg_ps.c $(CORE)/demux.c $(CORE)/h264.c $(CORE)/vtiming.c $(CORE)/umd_mux.c $(CORE)/umd_write.c $(CORE)/iso_write.c $(CORE)/umd_mux.h $(CORE)/umd_write.h $(CORE)/iso_write.h | $(BIN)

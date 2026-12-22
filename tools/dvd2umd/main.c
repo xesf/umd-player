@@ -10,6 +10,7 @@
      --work DIR      work folder (default: <output>.work)
      --seconds N     convert only the first N seconds (for tests)
      --list          print the titles and stop
+     --menus         print the graph of the DVD's menus and stop
 
    The work folder keeps every finished step (title.vob, audio.wav, audio.at3, video.264), so
    a stopped run continues where it stopped. External programs, run as separate processes:
@@ -36,6 +37,7 @@
 #include "../../src/core/umd_mux.h"
 #include "../../src/core/umd_write.h"
 #include "../../src/core/umdv.h"
+#include "menugraph.h"
 #include "proc.h"
 
 #define SECTOR 2048
@@ -1018,7 +1020,7 @@ int main(int argc, char **argv)
     static clip_out co;
     char title[129];
     double first, duration;
-    int list = 0;
+    int list = 0, menus = 0;
 
     j.title = -1;
     j.size = 1800;
@@ -1042,20 +1044,30 @@ int main(int argc, char **argv)
             j.seconds = atof(argv[++i]);
         else if (strcmp(argv[i], "--list") == 0)
             list = 1;
+        else if (strcmp(argv[i], "--menus") == 0)
+            menus = 1;
         else if (argv[i][0] != '-' && !j.in)
             j.in = argv[i];
         else
             die("unknown option", argv[i]);
     }
-    if (!j.in || (!j.out && !list)) {
+    if (!j.in || (!j.out && !list && !menus)) {
         fprintf(stderr, "usage: dvd2umd <dvd.iso> -o <umd.iso> [-t title] [-a audio] [--size MB] [--kbps N]\n"
-                        "               [--title \"Name\"] [--work dir] [--seconds N] [--list]\n");
+                        "               [--title \"Name\"] [--work dir] [--seconds N] [--list] [--menus]\n");
         return 2;
     }
     if (host_source_open(&j.src, j.in) < 0 || iso_open(&j.vol, &j.src) < 0 || dvd_open(&j.dvd, &j.vol) < 0)
         die("not a DVD-Video image:", j.in);
     if (list) {
         list_titles(&j);
+        return 0;
+    }
+    if (menus) {
+        static mg_graph g;
+        if (menugraph_build(&j.src, &j.vol, &g) < 0)
+            die(g.error, NULL);
+        menugraph_print(&g, stdout);
+        menugraph_free(&g);
         return 0;
     }
     if (j.title < 0)

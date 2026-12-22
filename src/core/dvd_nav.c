@@ -1377,6 +1377,32 @@ dvd_nav *dvd_nav_open(iso_volume *v)
     return n;
 }
 
+struct dvd_nav_snap {
+    dvd_nav n;
+};
+
+dvd_nav_snap *dvd_nav_save(const dvd_nav *n)
+{
+    dvd_nav_snap *s = malloc(sizeof *s);
+    if (s)
+        s->n = *n;
+    return s;
+}
+
+/* The IFOs stay as they are: one loaded after the save is kept, and the current PGC points
+   into IFOs that the machine never unloads. */
+void dvd_nav_restore(dvd_nav *n, const dvd_nav_snap *s)
+{
+    dvd_nav keep = *n;
+
+    *n = s->n;
+    n->vmg = keep.vmg;
+    memcpy(n->vts, keep.vts, sizeof n->vts);
+    memcpy(n->vts_bad, keep.vts_bad, sizeof n->vts_bad);
+    n->trace = keep.trace;
+    n->trace_user = keep.trace_user;
+}
+
 void dvd_nav_close(dvd_nav *n)
 {
     if (!n)

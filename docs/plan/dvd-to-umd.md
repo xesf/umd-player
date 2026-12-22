@@ -382,7 +382,7 @@ This replaces the generated menu planned before (a still and Play, Chapters, Aud
 | Subpicture of the menu (button graphics) | A full-screen PNG plane in the normal colours |
 | Button (rectangle, select and action colour schemes) | A button widget at the rectangle, with a PNG of the rectangle in the selected colours, shown on focus |
 | Button neighbours (up, down, left, right) | The button's focus moves (`RCO_BTN_UP` ...), pointing straight at the other widget |
-| Button command, pre/post/cell commands, GPRMs | Run at conversion time. The menus become a state graph; the script only moves between its nodes (see below) |
+| Button command, pre/post/cell commands, GPRMs and SPRMs | The same commands in the UMD script: each DVD command becomes script code, the registers script variables (see below) |
 | Title play (`JumpTT`, `JumpVTS_PTT`) | `movieplayer.play` of the converted title and chapter; its post commands become the node that follows |
 | `SetSTN` (audio, subtitle choice) | `movieplayer.changeAudioStream` / `changeSubtitleStream` / `turnOffSubtitle` |
 | Menu key during a title, `RSM` | `controller.onMenu` to the root menu node; `movieplayer.resume` |
@@ -390,31 +390,45 @@ This replaces the generated menu planned before (a still and Play, Chapters, Aud
 
 Coordinates: the DVD frame (720x576 or 720x480, 4:3 or 16:9) maps onto the 480x272 screen in the RCO's 854x480 units, as the video is shown: 16:9 fills it, 4:3 is pillarboxed.
 
-#### The state graph
+#### Why the menus run the DVD's commands in the script
 
-The script does not run DVD commands. dvd2umd runs them with `dvd_nav` and writes the result as a graph:
+The first design ran the commands at conversion time and wrote the menus as a graph of states (`tools/dvd2umd/menugraph.c`, `dvd2umd --menus`). Measured on the two discs (2026-12-22), it does not scale:
 
-- **Nodes**: a clip (cells with no buttons, then the next node), a menu (a cell with buttons), or a title (title and chapter, then the node its post commands reach), and the end.
-- **Edges**: each button's activation, a cell or PGC end, the menu key, and the navigation timer.
-- The machine is copied at each menu, and each button runs on a copy until the next node (`dvd_nav_save` / `dvd_nav_restore`, new). A node is keyed by its domain, VTS, PGC, cell, highlighted button, and the GPRMs, so a menu that depends on registers (a language chosen earlier) becomes several nodes. Nodes with the same picture, buttons, and edges are merged. The crawl stops at 500 nodes and says so (guess: real discs need far fewer; measured in step 1).
-- `SetRnd` (random) takes the first value. The highlight that a link sets (`hl_bn`) is the node's first focus.
+- A state is a place (PGC and cell) together with the registers. *Mad Max* gives 4575 states. Merging states that show the same and lead to the same leaves 1779 nodes, for about 100 menu PGCs. The registers that remember the audio and subtitle choice (SPRM 1 and 2, GPRMs 3 and 8) multiply every menu: without them it is 120 nodes.
+- *Star Wars* passes 20,000 states. Its disc uses GPRMs as true variables: the language (g5), the scene page (g7), the camera angle (SPRM 3), and more.
+
+So the script keeps the registers at run time, as a DVD player does. The crawler stays as a diagnostic tool, and `dvd_nav_save` / `dvd_nav_restore` with it.
+
+#### The UMD script
+
+- **A compiler** from a small JavaScript subset to VSMX (`tools/dvd2umd/jsc.c`): `var`, functions, `if`, `while`, `for`, `return`, objects, arrays, method calls, the operators. There is no other VSMX compiler that we can use. The opcodes are in [../research/umd-menus.md](../research/umd-menus.md#script-vsmx).
+- **A DVD runtime** written once in that language (`tools/dvd2umd/dvdvm.js`): the 16 GPRMs and the SPRMs, PGC playback (pre commands, cells and their still times, cell commands, post commands, PGC links), buttons, the menu key, resume, the navigation timer. Playback calls `movieplayer`; menus open RCO pages.
+- **The disc's commands** become one function for each command list (pre, post, cell, button), written by dvd2umd in the same language: `if (g[3] == 2) return link(PGCN, 4);`. They read and write the registers exactly as `dvd_nav.c` does, and `dvd_nav.c` is the reference for every instruction.
+- **SPRM 1 and 2** call `movieplayer.changeAudioStream` and `changeSubtitleStream` / `turnOffSubtitle` when they change, with the DVD stream numbers mapped to the converted tracks. A DVD stream that was not converted (DTS, commentary) keeps its number, plays the first converted track, and SPRM 1 still reads back as the disc set it.
+- **Camera angles** (SPRM 3) take angle 1, as the film conversion does.
+
+#### What is converted
+
+Every PGC of the VMG menus and of each title set's menus in the language unit chosen (the first audio language, or `--menu-lang`), and every title. Most menu PGCs are one still cell: *Mad Max* has about 100 menu PGCs, *Star Wars* about 95 (`dvdnavtest -d`). A still cell becomes a PNG; a cell that plays video becomes a chapter of a menu title. Nothing has to be found reachable first.
 
 #### Steps
 
-1. **Crawl.** `tools/dvd2umd/menugraph.c` and `dvd2umd --menus` print the graph. Check: on both discs every button of every menu reached by `dvdnavtest` appears, with the same target. Write the node counts here.
-2. **Pictures.** For each menu node: the background (a PNG for a still cell), the overlay PNG, and the selected PNG of each button, from `dvd_spu.c` and `dvd_pci.c`. Check: background, overlay, and a selected button drawn together match a frame of the player's own DVD menu (`dvdplaytest`) within the scaling error (`imgcmp`).
-3. **Menu clips.** The menu and transition PGCs convert with the film's video and audio chains into one or more extra clips, with a chapter at each cell. Check: `umdinfo -v` and the A/V checks of Phase 5.
-4. **RCO writer** (`src/core/rco_write.c`): images, pages, planes, buttons, focus moves, events, and the script. Check: `rco_parse` reads back every field written; a rebuilt RCO of a corpus disc is byte-identical, if the reader holds every field (else a field-by-field comparison).
-5. **Script.** A VSMX writer (`src/core/vsmx_write.c`) with an emitter for the instructions in [../research/umd-menus.md](../research/umd-menus.md#script-vsmx), and one fixed script that walks the graph, which dvd2umd writes as array literals. The script handles: play a clip node and go on at its end; open a menu node's page and focus its first button; show and hide highlights on focus; a press follows its edge; `onMenu`, resume, stream changes, timers. Check: `vsmx.c` runs it in `menutest`.
-6. **Whole disc.** Check: `menutest -d` on each converted ISO goes from start-up to the film by the same path as `dvdnavtest` on the DVD, and a scripted run presses every button of every menu and lands on the same node as the graph says. Then on the Vita: umdplayer and Adrenaline (the user), each menu, highlight, and button.
+1. **More titles and tracks** (Phase 6): every title, and the audio and subtitle tracks, in one ISO. Check: Phase 5 and 6 checks on each title.
+2. **Pictures.** For each menu cell with buttons: the background (a PNG for a still cell), the overlay PNG, and the selected and activated PNG of each button, from `dvd_spu.c` and `dvd_pci.c`. Check: drawn together, they match a frame of the player's own DVD menu (`dvdplaytest`) within the scaling error (`imgcmp`).
+3. **Menu clips.** The menu PGCs that play video convert with the film's chains into one menu clip, a title for each PGC and a chapter at each cell. Check: `umdinfo -v` and the A/V checks of Phase 5.
+4. **RCO writer** (`src/core/rco_write.c`): images, a page for each menu cell, its planes and buttons, focus moves, events, and the script. Check: `rco_parse` reads back every field written.
+5. **Compiler.** Check: test programs compiled and run in `vsmx.c` give the expected values; every construct the runtime uses has a test.
+6. **Runtime and command translation.** Check: on both discs, scripted button sequences run in `menutest` on the converted ISO and in `dvdnavtest` on the DVD give the same sequence of PGCs, cells, and titles, and the same registers after each step. Random sequences of 1000 presses, several seeds.
+7. **Whole disc.** `menutest -d` from start-up to the film; then the Vita: umdplayer and Adrenaline (the user), each menu, highlight, and button.
 
-Estimate: steps 1 and 2, 4 to 6 days; 3, 2 days; 4, 3 to 4 days; 5, 4 to 6 days; 6, 3 to 5 days. About three to four weeks.
+Estimate: step 1, 3 to 4 days; 2, 3 to 4 days; 3, 2 days; 4, 3 to 4 days; 5, 4 to 6 days; 6, 5 to 7 days; 7, 3 to 5 days. About five weeks.
 
 Limits of version 1:
 
 - A cell's buttons are read from its first navigation pack that has buttons. Buttons that change during a cell (rare on menus) keep their first set.
 - Buttons with auto action run their command when focused, as on the DVD.
-- Menus for other languages (`VTSM` language units) take the unit that matches the disc's first audio language.
+- One menu language unit for each title set.
+- One camera angle.
 
 ## How we work
 

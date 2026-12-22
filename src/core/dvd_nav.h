@@ -175,6 +175,12 @@ dvd_nav *dvd_nav_open_blank(void);
    1 (*out has the transfer), or -1 (invalid encoding, run as a no-op). */
 int dvd_nav_eval(dvd_nav *n, const uint8_t cmd[8], nav_link *out);
 
+/* A copy of the machine's state (registers, position, resume point), to try a button and come
+   back: dvd2umd's menu crawl. Restore only into the machine that made it. free() it. */
+typedef struct dvd_nav_snap dvd_nav_snap;
+dvd_nav_snap *dvd_nav_save(const dvd_nav *n);
+void dvd_nav_restore(dvd_nav *n, const dvd_nav_snap *s);
+
 uint16_t dvd_nav_gprm(const dvd_nav *n, int i);
 void dvd_nav_set_gprm(dvd_nav *n, int i, uint16_t value);
 
