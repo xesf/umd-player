@@ -26,6 +26,7 @@ var R = [0, 0, 0, 0, 0, 0, 0, 0, 0];          /* resume: valid, set, title in se
 var rn = 0;
 var pt = 0, pc = 0, on = 0, hold = 0, mm = 0; /* the UMD title playing, its chapter, first picture seen, ... */
 var pg = -1, W = 0, hb = 0;                   /* the page open, its widget, the button lit */
+var K = 0, cv = 0;                            /* the cover page, and whether it is open */
 var tm = -1, tl = -1, rs = 0x2545F491, dbg = 0;
 
 function L(o, a, b, c, d, h) {
@@ -252,6 +253,7 @@ function stop() {
     if (dbg) writeln("DVD stop");
     st = 4;
     clearTimers();
+    uncover();
     closePage();
     movieplayer.stop();
     controller.end();
@@ -310,12 +312,14 @@ function play() {
     if (dbg) trace();
     if (pg != -1 && p != pg) closePage();
     if (t == 0) { done(); return; }
+    if ((f & 2) == 0) uncover();
     pt = t; pc = C[k + 1]; hold = f & 1; mm = f >> 1; on = 0;
     if (D == 3) { a = aud(); u = sub(); }
     if (rn) {
         rn = 0;
         if (movieplayer.resume() == 0) { streams(); return; }
     }
+    if (mm && pg == -1) cover();
     movieplayer.play(hold, mm, t, pc, 0xE000, 0xBD00 + a, 1, 0xBD80 + (u < 0 ? 0 : u), u < 0 ? 0 : 1);
 }
 
@@ -339,6 +343,7 @@ function onCh(i) {
 function ready() {
     var k = cell * 8, p = C[k + 4];
     clearTimers();
+    uncover();
     if (p < 0) closePage();
     else if (pg != p && PI[p][2] > 0) tl = timer.setInterval(later, PI[p][2]);
     else openPage(p);
@@ -411,6 +416,22 @@ function openPage(p) {
     W.activate();
     focus(b);              /* twice: a page that opens again can give the first one to the */
     focus(b);              /* button it closed with */
+}
+
+/* An empty page while a menu video starts, as Kill Bill's menus have: the screen keeps the last
+   picture until the new one is out, and the first onChapter comes with it. */
+function cover() {
+    if (cv) return;
+    if (!K) K = resource.pagetable.cover;
+    K.open();
+    K.activate();
+    cv = 1;
+}
+
+function uncover() {
+    if (!cv) return;
+    K.close();
+    cv = 0;
 }
 
 function closePage() {

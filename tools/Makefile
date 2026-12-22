@@ -64,7 +64,7 @@ MENU_SRC = menutest.c host_source.c ../src/app/menu.c $(CORE)/rco.c $(CORE)/vag.
 $(BIN)/menutest: $(MENU_SRC) ../src/app/menu.h $(CORE)/rco.h $(CORE)/vsmx.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(MENU_SRC) -lm
 
-DVDCHECK_SRC = dvd2umd/check.c $(filter-out menutest.c,$(MENU_SRC)) $(CORE)/dvd_nav.c $(CORE)/dvd_pci.c $(CORE)/mpeg_ps.c
+DVDCHECK_SRC = dvd2umd/check.c $(filter-out menutest.c,$(MENU_SRC)) $(CORE)/dvd_nav.c $(CORE)/dvd_pci.c $(CORE)/dvd_spu.c $(CORE)/mpeg_ps.c dvd2umd/pngw.c
 $(BIN)/dvd2umdcheck: $(DVDCHECK_SRC) ../src/app/menu.h $(CORE)/dvd_nav.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $(DVDCHECK_SRC) -lm
 

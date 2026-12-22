@@ -1,8 +1,9 @@
 /* dvd2umdcheck: presses the same random buttons on a DVD and on the UMD converted from it.
-     dvd2umdcheck <dvd.iso> <umd.iso> [steps] [seed] [-v]
+     dvd2umdcheck <dvd.iso> <umd.iso> [steps] [seed] [-v] [-p dir]
    The DVD side is src/core/dvd_nav.c, the UMD side the converted disc's menu file in the player's
    own menu engine (src/app/menu.c) with a simulated player. After every step both must play the
-   same cell of the same program chain, with the same registers. */
+   same cell of the same program chain, with the same registers, and each lit button must look
+   as the DVD's subpicture has it (-p saves both pictures). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,11 @@
 #include "../../src/core/iso9660.h"
 #include "../../src/core/umdv.h"
 #include "../../src/platform/platform.h"
+#include "../../src/core/canvas.h"
+#include "../../src/core/dvd_spu.h"
+#include "../../src/core/mpeg_ps.h"
 #include "../host_source.h"
+#include "pngw.h"
 
 static struct {
     iso_volume vol;
@@ -241,6 +246,124 @@ static void d_show(void)
     dvd_nav_set_button(d.n, b);
 }
 
+/* ---- pictures: the button lit, as the UMD's menu draws it and as the DVD's subpicture says ---- */
+
+#define PW 960
+#define PH 544
+
+static int pics, pics_bad;
+static double worst;
+
+static uint8_t *d_picture(void)
+{
+    static uint8_t unit[65536];
+    uint8_t s[2048];
+    const nav_cell *c = &d.p.cells[d.cell];
+    const dvd_button *b = &d.h.button[d.hl - 1];
+    uint32_t len = 0, size = 0;
+    int id = -1, k = b->scheme - 1;
+    dvd_spu sp;
+    static const uint8_t none[4];
+
+    for (int i = 0; i < 32 && id < 0; i++)
+        id = d.p.subp_id[i];
+    if (id < 0)
+        id = 0x20;
+    for (uint32_t l = c->first; l <= c->last && l < c->first + 4000; l++) {
+        uint32_t pos = 0;
+        ps_packet pk;
+        if (d.src.read_sectors(d.src.user, l, 1, s) < 0)
+            return NULL;
+        while (pos < 2048 && ps_next(s, 2048, &pos, &pk) == PS_OK) {
+            if (pk.stream_id != PS_STREAM_PRIVATE1 || pk.sub_id != id || pk.size < 2)
+                continue;
+            if (pk.pts != PS_NO_TS) {
+                len = 0;
+                size = dvd_spu_size(pk.data + 1, pk.size - 1);
+            }
+            if (!size || len + pk.size - 1 > sizeof(unit))
+                continue;
+            memcpy(unit + len, pk.data + 1, pk.size - 1);
+            len += pk.size - 1;
+            if (len < size)
+                continue;
+            if (dvd_spu_decode_menu(unit, size, d.p.palette, &sp) == 0) {
+                double kx = d.p.wide ? (double)PW / d.p.width : PW * 0.75 / d.p.width, ky = (double)PH / d.p.height;
+                double left = d.p.wide ? 0 : PW * 0.125;
+                uint8_t *out;
+                dvd_spu_highlight(&sp, d.p.palette, k < 0 ? 0 : b->x0, b->y0, k < 0 ? -1 : b->x1, b->y1,
+                                  k < 0 ? none : d.h.sel_color[k], k < 0 ? none : d.h.sel_alpha[k]);
+                out = pngw_scale(sp.rgba, sp.w, sp.h, left + sp.x * kx, sp.y * ky, left + (sp.x + sp.w) * kx,
+                                 (sp.y + sp.h) * ky, PW, PH);
+                free(sp.rgba);
+                free(sp.index);
+                return out;
+            }
+            size = 0;
+        }
+    }
+    return calloc(PW * PH, 4);
+}
+
+static void save_pam(const char *name, const uint8_t *rgba)
+{
+    FILE *f = fopen(name, "wb");
+    if (!f)
+        return;
+    fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", PW, PH);
+    fwrite(rgba, 4, PW * PH, f);
+    fclose(f);
+}
+
+/* Each button of each menu cell once. The error is the difference a viewer sees over a grey
+   picture, over the area that either draws. */
+static void same_picture(menu *m, const char *dir)
+{
+    static struct { uint32_t first; int hl; } seen[8192];
+    static int count;
+    static uint8_t mine[PW * PH * 4];
+    canvas c = {mine, PW, PH, PW * 4};
+    uint32_t first = d.p.cells[d.cell].first;
+    uint8_t *want;
+    double sum = 0, area = 0, err;
+
+    for (int i = 0; i < count; i++)
+        if (seen[i].first == first && seen[i].hl == d.hl)
+            return;
+    if (count == 8192 || (want = d_picture()) == NULL)
+        return;
+    seen[count].first = first;
+    seen[count++].hl = d.hl;
+    menu_draw(m, &c);
+    for (int i = 0; i < PW * PH; i++) {
+        const uint8_t *a = mine + i * 4, *b = want + i * 4;
+        if (!a[3] && !b[3])
+            continue;
+        area++;
+        for (int k = 0; k < 3; k++)
+            sum += abs((a[k] * a[3] + 100 * (255 - a[3])) / 255 - (b[k] * b[3] + 100 * (255 - b[3])) / 255) / 3.0;
+    }
+    err = area ? sum / area : 0;
+    pics++;
+    if (err > worst)
+        worst = err;
+    if (verbose || err > 20)
+        printf("picture %.1f: %d_%d_%d_%d_b%d\n", err, (int)d.p.domain, d.p.vtsn, d.p.pgcn, d.cell, d.hl);
+    if (err > 20) {
+        pics_bad++;
+        printf("picture: domain %d/%d chain %d cell %d button %d differs by %.1f\n", (int)d.p.domain, d.p.vtsn, d.p.pgcn, d.cell,
+               d.hl, err);
+    }
+    if (dir && (err > 20 || pics <= 400)) {
+        char name[600];
+        snprintf(name, sizeof(name), "%s/%d_%d_%d_%d_b%d_umd.pam", dir, (int)d.p.domain, d.p.vtsn, d.p.pgcn, d.cell, d.hl);
+        save_pam(name, mine);
+        snprintf(name, sizeof(name), "%s/%d_%d_%d_%d_b%d_dvd.pam", dir, (int)d.p.domain, d.p.vtsn, d.p.pgcn, d.cell, d.hl);
+        save_pam(name, want);
+    }
+    free(want);
+}
+
 /* 1: the menu was left. */
 static int d_press(int b)
 {
@@ -287,6 +410,7 @@ int main(int argc, char **argv)
     menu_player mp = {NULL, u_read, u_play, u_stop, u_resume, u_status, u_audio, u_sub, u_window, u_log, u_sound, u_play_on};
     static const uint32_t dirs[4] = {PLAT_BTN_UP, PLAT_BTN_DOWN, PLAT_BTN_LEFT, PLAT_BTN_RIGHT};
     static umd_source usrc;
+    const char *pictures = NULL;
     int steps = 1000, presses = 0, moves = 0, chains = 0, films = 0, starts = 0, nums = 0, stayed = 0;
     menu *m = NULL;
     iso_entry e;
@@ -296,6 +420,8 @@ int main(int argc, char **argv)
     for (int i = 3; i < argc; i++)
         if (strncmp(argv[i], "-v", 2) == 0)
             verbose = argv[i][2] == 'v' ? 2 : 1;
+        else if (strcmp(argv[i], "-p") == 0)
+            pictures = i + 1 < argc ? argv[++i] : NULL;
         else if (nums++ == 0)
             steps = atoi(argv[i]);
         else
@@ -361,6 +487,7 @@ int main(int argc, char **argv)
             d.looped = 0;
             /* a few direction keys, then the button */
             int left = 0;
+            same_picture(m, pictures);
             for (int k = (int)rnd(6); k > 0 && !left; k--) {
                 int dir = (int)rnd(4);
                 const dvd_button *q = &d.h.button[d.hl - 1];
@@ -372,6 +499,8 @@ int main(int argc, char **argv)
                     dvd_nav_set_button(d.n, to);
                     if (d.h.button[to - 1].auto_action)
                         left = d_press(to);
+                    if (!left)
+                        same_picture(m, pictures);
                 }
                 what = "a button that acts when lit";
             }
@@ -476,5 +605,6 @@ int main(int argc, char **argv)
     }
     printf("%d steps the same: %d buttons, %d direction keys, %d different chains, %d titles, %d starts\n", steps, presses, moves,
            chains, films, starts);
-    return 0;
+    printf("%d pictures of lit buttons: %d differ, the worst by %.1f of 255\n", pics, pics_bad, worst);
+    return pics_bad != 0;
 }

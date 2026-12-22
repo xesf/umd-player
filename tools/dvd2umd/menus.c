@@ -1055,7 +1055,7 @@ static char *write_script(job *j, disc_menus *m)
 uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
 {
     menu_file f;
-    uint8_t blank[4 * 4 * 4] = {0}, *png, *code, *out;
+    uint8_t blank[4] = {0}, *png, *code, *out;
     uint32_t png_size, code_size;
     char err[200], path[1200], *js;
     FILE *fp;
@@ -1064,10 +1064,13 @@ uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
     plan_runs(m);
     memset(&f, 0, sizeof(f));
     f.names = malloc(1 << 22);
-    png = pngw_16(blank, 4, 4, &png_size);
+    /* one clear pixel: the player stretches it over any button, which a larger picture it may not */
+    png = pngw_16(blank, 1, 1, &png_size);
     clear = add_image(&f, png, png_size);
     for (int i = 0; i < m->npages; i++)
         add_page(j, &f, &m->pages[i], i, clear);
+    add_object(&f, RCO_PAGE, -1, mf_name(&f, "cover"))->action[RCO_PAGE_CANCEL].event = "script:/main/bk";
+    empty_plane(&f, f.r.object_count - 1, mf_name(&f, "coverp"), clear);
     js = write_script(j, m);
     snprintf(path, sizeof(path), "%s/menu.js", j->work);     /* for a look at what the disc does */
     if ((fp = fopen(path, "w")) != NULL) {
