@@ -819,7 +819,8 @@ static void reader_main(void *user)
             }
             if (cl->interleaved && sector + k == ilvu_end) {
                 /* the end of this angle's unit: the next one follows the other angles' units */
-                jump = ilvu_next != UINT32_MAX && ilvu_next <= cl->last ? ilvu_next : cl->last + 1;
+                /* only forward: the cell's last unit can point back, which would loop for ever */
+                jump = ilvu_next != UINT32_MAX && ilvu_next > sector + k && ilvu_next <= cl->last ? ilvu_next : cl->last + 1;
                 ilvu_end = UINT32_MAX;
                 break;
             }
