@@ -40,7 +40,7 @@ CORE = src/core/disc_image.c src/core/iso9660.c src/core/udf.c src/core/umdv.c s
        src/core/dca/dca_core.c src/core/dca/dcadata.c src/core/dca/dcahuff.c src/core/dca/dts.c
 AT3P = $(wildcard src/core/atrac3p/*.c)
 APP = src/app/main.c src/app/player.c src/app/screen.c src/app/osd.c src/app/library.c src/app/resume.c \
-      src/app/backdrop.c src/app/backdrop_png.c src/app/manual.c src/app/manual_png.c src/app/settings.c src/app/intro.c src/app/disc.c src/app/menu.c src/app/sfx.c src/app/infosheet.c src/app/dvdplay.c src/app/volume.c
+      src/app/backdrop.c src/app/backdrop_png.c src/app/manual.c src/app/manual_png.c src/app/settings.c src/app/intro.c src/app/disc.c src/app/menu.c src/app/sfx.c src/app/infosheet.c src/app/dvdplay.c src/app/volume.c src/app/tempo.c
 SOFT = src/platform/soft/soft_video.c src/platform/soft/soft_compose.c
 
 ifeq ($(PLATFORM),macos)
