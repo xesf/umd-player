@@ -1025,7 +1025,7 @@ void clip_mux(job *j, clip *c)
         die("cannot write the .CLP", NULL);
     for (int t = 0; t < 32; t++)
         free(subs[t].u);
-    fprintf(stderr, "  %s: %.1f s, %.1f MB, %d audio, %d subtitle tracks (%u units)%s\n", c->name,
+    fprintf(stderr, "  %s: %.1f s, %.1f MB, %d audio, %d subtitle tracks (%u packets)%s\n", c->name,
             (double)(c->end_pts - CLIP_START) / 90000, (double)file_size(mps) / 1e6, track_count(c), c->nsub,
             mx.stats.sub_packs, c->interlaced ? ", deinterlaced" : "");
     umd_mux_free(&mx);
