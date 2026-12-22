@@ -26,6 +26,7 @@ In scope for version 1:
 - One or more DVD titles. Each becomes a title in `PLAYLIST.UMD`, with its chapters.
 - Up to 5 audio tracks for each title, with their languages.
 - Subtitle tracks, converted from DVD bitmaps to PNG units.
+- The DVD's own menus, converted to UMD menus: the same pictures, buttons, and flow, with the menu videos as UMD titles (Phase 8).
 - `PARAM.SFO`, `UMD_DATA.BIN`, `ICON0.PNG`, and `PIC1.PNG`, made from the DVD title and a cover image.
 - A size budget: the tool picks the video bit rate so that the ISO fits a UMD (1.8 GB) by default. A larger budget is allowed for an ISO that is only played from a memory card (see [Bit rate and size](#bit-rate-and-size)).
 - Tuned for the Vita screen and controls: progressive pictures only, a keyframe at every chapter, clean black borders, loudness matched to commercial UMDs, and a unique disc ID. See [The Vita experience](#the-vita-experience).
@@ -33,7 +34,6 @@ In scope for version 1:
 Out of scope for version 1:
 
 - Encrypted DVDs. The tool does not contain or load CSS decryption code. You must give it a decrypted copy that you have the right to make.
-- DVD menus. The ISO has no `RESOURCE/*.RCO`. Phase 8 adds a generated menu.
 - Multi-angle titles. The tool takes the first angle.
 - A graphical interface. The desktop app can call the tool later.
 
@@ -360,15 +360,61 @@ Build `dvd2umd` on macOS (clang), Linux (gcc), and Windows (MinGW-w64 and MSVC).
 
 Check: the Phase 5 DVD converts on all three systems, and the three ISOs are byte-identical when the same versions of the external programs are used.
 
-### Phase 8: generated menu
+### Phase 8: the DVD's menus
 
-Write a simple menu: a background from `PIC1.PNG`, then Play, Chapters, Audio, and Subtitles. This needs an RCO writer and a VSMX script writer. [../research/umd-menus.md](../research/umd-menus.md) describes both formats. The player's menu engine (`src/core/rco.c`, `src/core/vsmx.c`) is tested on the corpus, so it is the reference for the result.
+Goal: a "full DVD" image. The UMD starts like the DVD (logos, intro), shows the DVD's menus with the same pictures, buttons, and highlights, and every button leads where it leads on the DVD: the film, a chapter, an extra, the audio and subtitle choices, another menu. Phase 6 (all titles, audio tracks, and subtitles) comes first, because the menus point at them.
 
-Commercial menus play a video title behind the buttons. Version 1 uses a still image, which needs no extra clip. A looped menu clip can follow later.
+This replaces the generated menu planned before (a still and Play, Chapters, Audio, Subtitles). The user chose the DVD's own menus (2026-12-22).
 
-Before this phase, test whether the PSP and Adrenaline play a UMD with no `RESOURCE` folder. If they refuse it (guess), Phase 1 must add a minimal one-button menu, and this phase moves forward.
+#### What the two test DVDs have (verified with `dvdnavtest`)
 
-Check: `tools/menutest -d` runs the generated menu to the feature. The menu works in umdplayer and in Adrenaline. Any change to the player's menu engine made for this phase passes the corpus comparison first (old and new `menutest` output on every corpus disc).
+*Mad Max*: First Play plays a 12 s intro (VMGM PGC 1), then the main menu PGC: two cells of animation (10.4 and 15.6 s), then a 58 s looping cell with 4 buttons. Each button plays a 3 to 6 s transition (VMGM) and then a submenu. The submenus are still pictures with infinite still time: scenes (10 buttons), setup (4), extras (7). The extras are two trailers (VTS 3) and short clips (VTS 2).
+
+*Star Wars*: a language menu first, then the main menu, and short extras (VTS 2 to 4). Its menus are still to be surveyed in step 1.
+
+#### How a DVD menu maps to a UMD menu
+
+| DVD | UMD |
+|---|---|
+| Menu or transition PGC, its cells | A title in `PLAYLIST.UMD` in a menu clip, one chapter mark per cell, played with `movieplayer.play(title, chapter)` as commercial discs do |
+| Motion menu cell (video, then loop or still) | The title's chapter, played again at its end (`onChapter` / `onPlayListEnd`) |
+| Still menu cell (infinite still) | A PNG of its picture as the page background, no video. Saves a clip and the decoder start |
+| Subpicture of the menu (button graphics) | A full-screen PNG plane in the normal colours |
+| Button (rectangle, select and action colour schemes) | A button widget at the rectangle, with a PNG of the rectangle in the selected colours, shown on focus |
+| Button neighbours (up, down, left, right) | The button's focus moves (`RCO_BTN_UP` ...), pointing straight at the other widget |
+| Button command, pre/post/cell commands, GPRMs | Run at conversion time. The menus become a state graph; the script only moves between its nodes (see below) |
+| Title play (`JumpTT`, `JumpVTS_PTT`) | `movieplayer.play` of the converted title and chapter; its post commands become the node that follows |
+| `SetSTN` (audio, subtitle choice) | `movieplayer.changeAudioStream` / `changeSubtitleStream` / `turnOffSubtitle` |
+| Menu key during a title, `RSM` | `controller.onMenu` to the root menu node; `movieplayer.resume` |
+| Navigation timer (SPRM 9) | `timer.setInterval` |
+
+Coordinates: the DVD frame (720x576 or 720x480, 4:3 or 16:9) maps onto the 480x272 screen in the RCO's 854x480 units, as the video is shown: 16:9 fills it, 4:3 is pillarboxed.
+
+#### The state graph
+
+The script does not run DVD commands. dvd2umd runs them with `dvd_nav` and writes the result as a graph:
+
+- **Nodes**: a clip (cells with no buttons, then the next node), a menu (a cell with buttons), or a title (title and chapter, then the node its post commands reach), and the end.
+- **Edges**: each button's activation, a cell or PGC end, the menu key, and the navigation timer.
+- The machine is copied at each menu, and each button runs on a copy until the next node (`dvd_nav_save` / `dvd_nav_restore`, new). A node is keyed by its domain, VTS, PGC, cell, highlighted button, and the GPRMs, so a menu that depends on registers (a language chosen earlier) becomes several nodes. Nodes with the same picture, buttons, and edges are merged. The crawl stops at 500 nodes and says so (guess: real discs need far fewer; measured in step 1).
+- `SetRnd` (random) takes the first value. The highlight that a link sets (`hl_bn`) is the node's first focus.
+
+#### Steps
+
+1. **Crawl.** `tools/dvd2umd/menugraph.c` and `dvd2umd --menus` print the graph. Check: on both discs every button of every menu reached by `dvdnavtest` appears, with the same target. Write the node counts here.
+2. **Pictures.** For each menu node: the background (a PNG for a still cell), the overlay PNG, and the selected PNG of each button, from `dvd_spu.c` and `dvd_pci.c`. Check: background, overlay, and a selected button drawn together match a frame of the player's own DVD menu (`dvdplaytest`) within the scaling error (`imgcmp`).
+3. **Menu clips.** The menu and transition PGCs convert with the film's video and audio chains into one or more extra clips, with a chapter at each cell. Check: `umdinfo -v` and the A/V checks of Phase 5.
+4. **RCO writer** (`src/core/rco_write.c`): images, pages, planes, buttons, focus moves, events, and the script. Check: `rco_parse` reads back every field written; a rebuilt RCO of a corpus disc is byte-identical, if the reader holds every field (else a field-by-field comparison).
+5. **Script.** A VSMX writer (`src/core/vsmx_write.c`) with an emitter for the instructions in [../research/umd-menus.md](../research/umd-menus.md#script-vsmx), and one fixed script that walks the graph, which dvd2umd writes as array literals. The script handles: play a clip node and go on at its end; open a menu node's page and focus its first button; show and hide highlights on focus; a press follows its edge; `onMenu`, resume, stream changes, timers. Check: `vsmx.c` runs it in `menutest`.
+6. **Whole disc.** Check: `menutest -d` on each converted ISO goes from start-up to the film by the same path as `dvdnavtest` on the DVD, and a scripted run presses every button of every menu and lands on the same node as the graph says. Then on the Vita: umdplayer and Adrenaline (the user), each menu, highlight, and button.
+
+Estimate: steps 1 and 2, 4 to 6 days; 3, 2 days; 4, 3 to 4 days; 5, 4 to 6 days; 6, 3 to 5 days. About three to four weeks.
+
+Limits of version 1:
+
+- A cell's buttons are read from its first navigation pack that has buttons. Buttons that change during a cell (rare on menus) keep their first set.
+- Buttons with auto action run their command when focused, as on the DVD.
+- Menus for other languages (`VTSM` language units) take the unit that matches the disc's first audio language.
 
 ## How we work
 
