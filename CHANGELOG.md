@@ -1,12 +1,13 @@
 # Changelog
 
-## Not released yet
+## v1.3.0 (2026-12-22)
 
-- Speed, a new row in the options panel: a movie plays at 0.5x, 0.75x, 1x, 1.25x or 1.5x, on UMDs and DVDs, with voices and music at their own pitch. The time bar shows the speed when it is not 1x. Disc menus, intros and interactive discs always play at 1x, and the speed goes back to 1x when the movie is left. Requested in issue #3.
+- Speed, a new row in the options panel: a movie plays at 0.5x, 0.75x, 1x, 1.25x or 1.5x, on UMDs and DVDs, with voices and music at their own pitch. The time bar shows the speed when it is not 1x. Disc menus, intros and interactive discs always play at 1x, and the speed goes back to 1x when the movie is left. Not yet tested on a Vita: if a movie stutters there at 1.25x or 1.5x, please open an issue. Requested in issue #3.
 - The options panel has a Picture row that opens a list with Screen, Scanlines and Screen sync, so the panel is shorter with the new Speed row.
 - DVDs: on macOS and Windows the pictures ran 64 ms ahead of the sound. They now match.
 - DVDs: a picture that comes up to 60 ms late is shown instead of dropped, as on UMDs.
 - DVDs: a title with several camera angles could read its last part for ever instead of ending.
+- `dvd2umd`, a command-line tool in the source (not in the downloads), converts an unencrypted DVD into a UMD Video image, with its menus. It has not been tested on a Vita yet.
 
 ## v1.2.2 (2026-12-14)
 
