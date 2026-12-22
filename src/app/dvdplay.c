@@ -24,6 +24,7 @@
 #include "resume.h"
 #include "screen.h"
 #include "volume.h"
+#include "tempo.h"
 #include "settings.h"
 
 #define PCM_FRAMES   (48000 * 2)        /* 2 s of decoded sound */
@@ -35,6 +36,7 @@
 #define BAR_US       3000000
 #define SEEK_STEP    (10 * 90000)
 #define QUIT_HOLD    1500000            /* us ○ is held to leave the disc, as for a UMD */
+#define CATCH_UP     5400          /* 90 kHz: a picture this late is still shown, not dropped (60 ms) */
 #define CLIP_MAX     (15ull * 60 * 90000)   /* longer titles are films or episodes: Skip clips leaves them */
 #define NO_PTS       UINT64_MAX
 #define UI_W         960
@@ -139,7 +141,7 @@ typedef struct sub_unit {
     uint8_t data[];
 } sub_unit;
 
-enum { ROW_AUDIO, ROW_VOLUME, ROW_SUBTITLES, ROW_ANGLE, ROW_SCREEN, ROW_CHAPTER, MENU_ROWS };   /* Angle only for titles with several */
+enum { ROW_AUDIO, ROW_VOLUME, ROW_SUBTITLES, ROW_ANGLE, ROW_SPEED, ROW_SCREEN, ROW_CHAPTER, MENU_ROWS };   /* Angle only for titles with several */
 
 typedef struct es_pkt {
     struct es_pkt *next;
@@ -188,7 +190,10 @@ struct dvdplay {
     int pcm_timeline;           /* pcm_start_pts is set */
     uint64_t pcm_start_pts;     /* time of the first sample after the last seek */
     uint64_t pcm_written;       /* samples written since then */
-    uint64_t silence;           /* samples the callback filled with silence since then */
+    soundlog log;               /* what the callback gave since then: the clock reads it */
+    tempo tempo;                /* the time stretch, on while the speed is not 1x */
+    int speed;                  /* the speed the user chose (tempo_speed); the callback reads it */
+    double wall_speed;          /* the speed the wall clock runs at */
     uint64_t played_base;       /* plat_audio_played() at the last seek */
     int audio_go;               /* the callback may play */
     int audio_ended;            /* the title's sound is over: the clock goes on by the wall clock */
@@ -613,7 +618,7 @@ static void clear_queues(dvdplay *p)
     p->hli_tail = NULL;
     p->pcm_read = p->pcm_count = 0;
     p->pcm_timeline = 0;
-    p->silence = 0;
+    tempo_reset(&p->tempo);
     p->audio_go = 0;
     p->eof = 0;
     p->video_done = 0;
@@ -972,24 +977,41 @@ static void video_main(void *user)
 
 /* ---- audio callback ---- */
 
+/* Sound from the ring, as it is. Lock held. */
+static int ring_read(void *user, int16_t *out, int frames)
+{
+    dvdplay *p = user;
+    int n = frames < (int)p->pcm_count ? frames : (int)p->pcm_count;
+
+    for (int i = 0; i < n; i++) {
+        out[i * 2] = p->pcm[(p->pcm_read + (uint32_t)i) % PCM_FRAMES * 2];
+        out[i * 2 + 1] = p->pcm[(p->pcm_read + (uint32_t)i) % PCM_FRAMES * 2 + 1];
+    }
+    p->pcm_read = (p->pcm_read + (uint32_t)n) % PCM_FRAMES;
+    p->pcm_count -= (uint32_t)n;
+    return n;
+}
+
 static void audio_fill(void *user, int16_t *out, int frames)
 {
     dvdplay *p = user;
+    double speed;
     int n = 0;
 
     plat_mutex_lock(p->lock);
+    speed = tempo_speed(p->speed);
     if (p->audio_go) {
-        n = frames < (int)p->pcm_count ? frames : (int)p->pcm_count;
-        for (int i = 0; i < n; i++) {
-            out[i * 2] = p->pcm[(p->pcm_read + (uint32_t)i) % PCM_FRAMES * 2];
-            out[i * 2 + 1] = p->pcm[(p->pcm_read + (uint32_t)i) % PCM_FRAMES * 2 + 1];
+        if (speed != 1.0 || p->tempo.on)
+            n = tempo_read(&p->tempo, &p->log, out, frames, speed, 1.0, p->eof, ring_read, p);
+        if (n < frames && !p->tempo.on) {
+            int k = ring_read(p, out + n * 2, frames - n);
+            soundlog_add(&p->log, k, 1.0, 1.0);
+            n += k;
         }
-        p->pcm_read = (p->pcm_read + (uint32_t)n) % PCM_FRAMES;
-        p->pcm_count -= (uint32_t)n;
         if (n < frames && !p->eof && !p->audio_ended)
             p->stats.underruns++;
     }
-    p->silence += (uint64_t)(frames - n);
+    soundlog_add(&p->log, frames - n, 0, speed);
     plat_cond_broadcast(p->cond);
     plat_mutex_unlock(p->lock);
     memset(out + n * 2, 0, (size_t)(frames - n) * 4);
@@ -997,6 +1019,25 @@ static void audio_fill(void *user, int16_t *out, int frames)
 }
 
 /* ---- main thread ---- */
+
+/* All the sound decoded has gone to the sound card. Lock held. */
+static int sound_out(const dvdplay *p)
+{
+    return p->pcm_count == 0 && !tempo_left(&p->tempo);
+}
+
+/* The wall clock runs from here: pts now, at the user's speed. */
+static void wall_start(dvdplay *p, uint64_t pts)
+{
+    p->wall_base_us = plat_time_us();
+    p->wall_base_pts = pts;
+    p->wall_speed = tempo_speed(p->speed);
+}
+
+static uint64_t wall_now(const dvdplay *p)
+{
+    return p->wall_base_pts + (uint64_t)((double)(plat_time_us() - p->wall_base_us) * 0.09 * p->wall_speed);
+}
 
 /* The time on the title's timeline now, from the sound played, or the wall clock without
    sound. Returns 0 while the clock does not run (before the first picture after a seek). */
@@ -1007,11 +1048,10 @@ static int clock_now(dvdplay *p, uint64_t *now)
     if (p->has_audio && !p->audio_ended) {
         int ok = 0;
         plat_mutex_lock(p->lock);
-        if (p->eof && p->pcm_count == 0 && p->pcm_timeline && !p->paused) {
+        if (p->eof && sound_out(p) && p->pcm_timeline && !p->paused) {
             /* The video can run a little past the sound at the end of a title. */
             p->audio_ended = 1;
-            p->wall_base_us = plat_time_us();
-            p->wall_base_pts = p->last_clock;
+            wall_start(p, p->last_clock);
             plat_mutex_unlock(p->lock);
             *now = p->last_clock;
             return 1;
@@ -1020,8 +1060,7 @@ static int clock_now(dvdplay *p, uint64_t *now)
             /* The reader is full or done and no sound came: the stream is named in the program
                chain but not on the disc (a rip that dropped a DTS track). Go on without it. */
             p->audio_ended = 1;
-            p->wall_base_us = plat_time_us();
-            p->wall_base_pts = p->shown_pts;
+            wall_start(p, p->shown_pts);
             plat_mutex_unlock(p->lock);
             plat_log("dvd: no sound in audio stream %d here, playing on without it\n", p->audio_index);
             *now = p->shown_pts;
@@ -1029,8 +1068,7 @@ static int clock_now(dvdplay *p, uint64_t *now)
         }
         if (p->audio_go && p->pcm_timeline) {
             uint64_t played = plat_audio_played() - p->played_base;
-            uint64_t data = played > p->silence ? played - p->silence : 0;
-            *now = p->pcm_start_pts + data * 15 / 8;
+            *now = p->pcm_start_pts + (uint64_t)(soundlog_at(&p->log, played, NULL) * 15 / 8);
             p->last_clock = *now;
             ok = 1;
         }
@@ -1039,7 +1077,9 @@ static int clock_now(dvdplay *p, uint64_t *now)
     }
     if (p->paused)
         return 0;
-    *now = p->wall_base_pts + (plat_time_us() - p->wall_base_us) * 9 / 100;
+    if (p->wall_speed != tempo_speed(p->speed))
+        wall_start(p, wall_now(p));
+    *now = wall_now(p);
     return 1;
 }
 
@@ -1056,13 +1096,15 @@ static void seek_to(dvdplay *p, int64_t t)
         plat_frame_release(p->vq[i].f);
     p->vq_n = 0;
     clear_queues(p);
+    /* The record starts before the reset below: the silence that some platforms ask for inside it
+       is heard, so it counts. Not in clear_queues, which the reader calls again, later. */
+    soundlog_reset(&p->log);
     plat_cond_broadcast(p->cond);
     plat_mutex_unlock(p->lock);
     if (p->audio_open) {
         plat_audio_reset();
         plat_mutex_lock(p->lock);
         p->played_base = plat_audio_played();   /* not every platform returns it to 0 */
-        p->silence = 0;
         plat_mutex_unlock(p->lock);
     }
     p->started = 0;
@@ -1210,6 +1252,28 @@ static void cycle_subtitles(dvdplay *p, int dir)
     }
 }
 
+/* Only a film or an episode changes speed: not the disc's menus and its short clips. */
+static int speed_allowed(const dvdplay *p)
+{
+    return !p->nav || (p->np.domain == NAV_VTST && p->length >= CLIP_MAX);
+}
+
+/* Another speed, from the next sound the callback asks for; the pictures follow it. It is not
+   kept: the next film starts at 1x. */
+static void set_speed(dvdplay *p, int speed)
+{
+    if (!speed_allowed(p))
+        speed = TEMPO_NORMAL;
+    if (speed < 0 || speed >= TEMPO_SPEEDS || speed == p->speed)
+        return;
+    plat_mutex_lock(p->lock);
+    p->speed = speed;
+    plat_mutex_unlock(p->lock);
+    /* more pictures a second to decode: all the speed the CPU has */
+    plat_set_power(p->full_power || tempo_speed(speed) > 1 ? PLAT_POWER_FULL : PLAT_POWER_PLAYBACK);
+    plat_log("speed: %s\n", tempo_name(speed));
+}
+
 static void draw_highlight(dvdplay *p);
 
 /* The subtitle unit whose time has come, and hiding the one shown when its time is over. */
@@ -1287,6 +1351,7 @@ static void menu_input(dvdplay *p, uint32_t pressed)
             settings_save();            /* for every disc, kept */
             break;
         case ROW_ANGLE: cycle_angle(p, dir); break;
+        case ROW_SPEED: set_speed(p, p->speed + dir); break;   /* stops at the slowest and the fastest */
         case ROW_SCREEN:
             p->mode = (screen_mode)((p->mode + SCREEN_MODES + dir) % SCREEN_MODES);
             p->dirty = 1;
@@ -1337,6 +1402,9 @@ static int update_osd(dvdplay *p)
         snprintf(v.rows[ROW_VOLUME].value, sizeof v.rows[0].value, "%s", volume_boost_name(settings_get()->volume_boost));
         v.rows[ROW_SUBTITLES].icon = ICON_SUBTITLES;
         v.rows[ROW_ANGLE].icon = ICON_SCREEN;
+        v.rows[ROW_SPEED].icon = ICON_FORWARD;
+        snprintf(v.rows[ROW_SPEED].label, sizeof v.rows[0].label, "Speed");
+        snprintf(v.rows[ROW_SPEED].value, sizeof v.rows[0].value, "%s", tempo_name(p->speed));
         v.rows[ROW_SCREEN].icon = ICON_SCREEN;
         v.rows[ROW_CHAPTER].icon = ICON_CHAPTERS;
         snprintf(v.rows[ROW_AUDIO].label, sizeof v.rows[0].label, "Audio");
@@ -1364,10 +1432,11 @@ static int update_osd(dvdplay *p)
     v.show_bar = p->menu_open || p->paused || t < p->bar_until;
     if (v.show_bar) {
         v.paused = p->paused;
-        canvas_text_fit(v.title, sizeof v.title, p->name, 2, 520);
+        canvas_text_fit(v.title, sizeof v.title, p->name, 2, p->speed == TEMPO_NORMAL ? 520 : 400);
         format_time(a, sizeof a, p->shown_pts);
         format_time(b, sizeof b, p->length);
-        snprintf(v.time_text, sizeof v.time_text, "%.20s / %.20s", a, b);
+        snprintf(v.time_text, sizeof v.time_text, "%s%s%.16s / %.16s", p->speed == TEMPO_NORMAL ? "" : tempo_name(p->speed),
+                 p->speed == TEMPO_NORMAL ? "" : "  ", a, b);
         v.progress = p->length ? (float)p->shown_pts / (float)p->length : 0;
     }
     int vis = osd_visible(&v);
@@ -1582,6 +1651,7 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     p->sar_w = (p->vts->wide ? 16 : 4) * p->video_h;
     p->sar_h = (p->vts->wide ? 9 : 3) * p->video_w;
     p->sub_index = -1;
+    p->speed = TEMPO_NORMAL;
     p->mode = (screen_mode)settings_get()->screen;
     for (int i = 0; i < DVD_MAX_AUDIO; i++)
         if (playable_audio(p, i) && (p->audio_index < 0 || (strncmp(p->vts->audio[i].lang, settings_get()->audio, 2) == 0 &&
@@ -1810,6 +1880,8 @@ static int nav_next(dvdplay *p)
         if (p->audio_open)
             plat_audio_pause(0);
     }
+    if (!speed_allowed(p))
+        set_speed(p, TEMPO_NORMAL);  /* from the film to a menu */
     seek_to(p, (int64_t)(p->cell_start[np->start_cell] + (uint64_t)np->start_ms * 90));
     threads_start_reader(p);
     return p->reader != NULL;
@@ -1950,8 +2022,7 @@ static void play_input(dvdplay *p, uint32_t pressed)
         if (p->has_audio)
             plat_audio_pause(p->paused);
         else if (!p->paused) {
-            p->wall_base_us = plat_time_us();
-            p->wall_base_pts = p->shown_pts;
+            wall_start(p, p->shown_pts);
         }
     }
     if ((pressed & (PLAT_BTN_RIGHT | PLAT_BTN_LEFT)) &&
@@ -2082,8 +2153,7 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
             p->vq_n--;
             p->started = 1;
             p->audio_go = 1;
-            p->wall_base_us = t;
-            p->wall_base_pts = p->shown_pts;
+            wall_start(p, p->shown_pts);
             new_frame = 1;
             p->stats.shown++;
             plat_cond_broadcast(p->cond);
@@ -2093,13 +2163,14 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
             p->started = 1;
             p->audio_go = 1;
             p->shown_pts = p->pcm_start_pts;
-            p->wall_base_us = t;
-            p->wall_base_pts = p->shown_pts;
+            wall_start(p, p->shown_pts);
             plat_log("dvd: sound before the first picture, starting with the sound\n");
             plat_cond_broadcast(p->cond);
         }
     } else if (running && !p->paused) {
-        while (p->vq_n >= 2 && p->vq[1].pts <= now) {
+        /* A picture up to CATCH_UP late is shown, in order, as in the UMD player: the clock moves
+           in steps of the sound card's buffers, two of which can come between two updates. */
+        while (p->vq_n >= 2 && p->vq[1].pts <= now && now - p->vq[0].pts > CATCH_UP) {
             plat_frame_release(p->vq[0].f);
             memmove(p->vq, p->vq + 1, sizeof p->vq[0] * (size_t)(p->vq_n - 1));
             p->vq_n--;
@@ -2119,7 +2190,7 @@ int dvdplay_update(dvdplay *p, uint32_t pressed)
             plat_cond_broadcast(p->cond);
         }
     }
-    int done = p->video_done && p->vq_n == 0 && (!p->has_audio || p->pcm_count == 0);
+    int done = p->video_done && p->vq_n == 0 && (!p->has_audio || sound_out(p));
     plat_mutex_unlock(p->lock);
     if (running)
         p->stats.now = now;
