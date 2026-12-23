@@ -393,14 +393,14 @@ function done() {
 /* ---- buttons ---- */
 
 function lit(n, a) {
-    var c = W.children, x = PI[pg];
+    var c = W.root.children, x = PI[pg];
     c[n - 1].setColor(1, 1, 1, a);
     if (x[4]) c[x[0] * 2 + n - 1].setColor(1, 1, 1, 1 - a);
 }
 
 function focus(b) {
     s[8] = b * 1024;
-    W.children[PI[pg][0] + b - 1].setFocus();
+    W.root.children[PI[pg][0] + b - 1].setFocus();
 }
 
 /* A menu video that loops by itself keeps its page and the button lit (a DVD would light the
