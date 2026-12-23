@@ -59,6 +59,11 @@ Status: verified with firmware 6.61's `video_main_plugin.prx`, run in PPSSPP 2.0
 | 80108786 | The `.RCO` file is larger than 512 KB (524288 bytes) |
 | 80108701 | The `.RCO` file loads, but its script or its tables are not as expected |
 
+Limits that give no error:
+
+- A picture (an access unit) of 65536 bytes or more: the PSP decodes its first 65535 bytes, so the lower part of the picture is damaged.
+- The 720 pixels of video are 872.7 menu units wide with the pixel shape 40:33 (654.5 with 10:11), centred on the 854 units of the screen. The PSP cuts what is outside.
+
 ## `PLAYLIST.UMD`
 
 Status: verified. The layout first came from the endlessparadigm forum. We confirmed it on 5 discs: the length fields chain to the exact end of every file. The fields the forum called "always zero" are the top 16 bits of 48-bit times.

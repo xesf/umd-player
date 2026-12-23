@@ -165,6 +165,15 @@ A disc that needs one logs `vsmx: unknown opcode 0x.. at <instruction>`, and `to
 
 Objects made with `new F()` inherit from `F.prototype`. The scripts also use `Int`, `Float`, `parseInt`, `isNaN`, `Math`, `Array`, `NULL`, `writeln` and `write`.
 
+## What a PSP does that our player does not need
+
+Status: verified with firmware 6.61's XMB in PPSSPP 2.0.2. A script that relies on our player's behaviour here does not work on a PSP.
+
+- `obj.name = value` must be compiled to `0x31`, and `a[i] = value` to `0x36`. With a reference (`0x2F`, `0x34`) and `0x01`, the value goes to a copy when the object is the player's own, so `controller.onAutoPlay = f` does nothing.
+- The object that `movieplayer.onChapter` receives has no `playListNumber`. `movieplayer.getPlayerStatus()` gives it.
+- A page has no `children`. Its widgets are in `page.root.children`.
+- An RCO file can have its tables compressed: the upper 4 bits of byte `0x0C` are 1 for zlib. The packed size, the full size and the length of the longest text are at `0xA4`, and the data at `0xB0`. The offsets in the header are those of the full tables, except for the image and sound data, which count in the file.
+
 ## What the scripts need from the player
 
 `tools/rcodump.py --survey umd/*` lists every use of the player's objects. The full set across the five discs:
