@@ -19,7 +19,9 @@
 
 #define MAX_PGC    1000
 #define MAX_PAGES  400
-#define MAX_TITLES 256                  /* what the player reads */
+#define MAX_TITLES 100                  /* the PSP refuses a PLAYLIST.UMD with more (80108732) */
+#define MAX_RUNS   1000
+#define MAX_HOLDS  49                   /* held pictures in one title, two chapters each */
 #define SHORT_MS   (10 * 60 * 1000)     /* shorter titles are searched for buttons */
 #define HLI_SECTORS 4000
 
@@ -61,7 +63,7 @@ struct disc_menus {
     int nclips, film;
     page pages[MAX_PAGES];
     int npages;
-    run runs[MAX_TITLES];
+    run runs[MAX_RUNS];
     int nruns;
     int planned;
 };
@@ -344,6 +346,87 @@ int menus_film(const disc_menus *m) { return m->film; }
 
 static int has_command(const pgc *g, int k) { return g->cells[k].cmd && g->cells[k].cmd <= g->p.ncmd; }
 
+/* The number of titles once the held pictures of each clip share titles. */
+static int count_titles(const disc_menus *m)
+{
+    int n = 0;
+    for (int c = 0; c < m->nclips; c++) {
+        int holds = 0;
+        for (int i = 0; i < m->nruns; i++)
+            if (m->runs[i].clip == c)
+                m->runs[i].hold ? holds++ : n++;
+        n += (holds + MAX_HOLDS - 1) / MAX_HOLDS;
+    }
+    return n;
+}
+
+/* The PSP takes 100 titles, and a disc with many still menus has more runs than that. A held
+   picture is played as one chapter that stops at the next, so those of a clip share a title: two
+   chapters for each, its start and its end. If that is not enough, the shortest clips are played
+   the same way, with a timer for their end (hold = 2). */
+static void join_holds(disc_menus *m)
+{
+    int map[MAX_RUNS], shift[MAX_RUNS], n = 0;
+    run *old;
+
+    while (count_titles(m) > MAX_TITLES) {
+        run *best = NULL;
+        for (int i = 0; i < m->nruns; i++) {
+            run *r = &m->runs[i];
+            uint32_t len = r->end - r->marks[0];
+            if (!r->hold && !r->film && r->first == r->last && r->nmarks == 1 && len > 4 &&
+                (!best || len < best->end - best->marks[0]))
+                best = r;
+        }
+        if (!best)
+            die("the disc needs more than 100 UMD titles", NULL);
+        best->hold = 2;
+        best->marks[best->nmarks++] = best->end - 2;
+    }
+
+    old = malloc(sizeof(run) * (size_t)(m->nruns + 1));
+    memcpy(old, m->runs, sizeof(run) * (size_t)m->nruns);
+    for (int i = 0; i < m->nruns; i++) {
+        const run *r = &old[i];
+        int at = -1;
+        shift[i] = 0;
+        for (int k = 0; k < n && r->hold && at < 0; k++)
+            if (m->runs[k].hold && m->runs[k].clip == r->clip && m->runs[k].nmarks < 2 * MAX_HOLDS)
+                at = k;
+        if (at < 0) {
+            at = n;
+            m->runs[n++] = *r;
+        } else {
+            run *t = &m->runs[at];
+            int k = t->nmarks;
+            /* the marks are in time order, also when the runs are not */
+            while (k > 0 && t->marks[k - 2] > r->marks[0])
+                k -= 2;
+            memmove(t->marks + k + 2, t->marks + k, sizeof(uint32_t) * (size_t)(t->nmarks - k));
+            memcpy(t->marks + k, r->marks, sizeof(uint32_t) * 2);
+            t->nmarks += 2;
+            t->end = r->end > t->end ? r->end : t->end;
+        }
+        map[i] = at;
+    }
+    for (int i = 0; i < m->nruns; i++)
+        for (int k = 0; old[i].hold && k < m->runs[map[i]].nmarks; k += 2)
+            if (m->runs[map[i]].marks[k] == old[i].marks[0])
+                shift[i] = k;
+    for (int i = 0; i < m->npgc; i++) {
+        pgc *g = &m->pgcs[i];
+        for (int k = 0; g->ok && g->clip >= 0 && k < g->p.play.ncells; k++) {
+            int r = g->title[k] - 1;
+            g->title[k] = map[r] + 1;
+            g->chapter[k] += shift[r];
+            if (old[r].hold == 2)
+                g->hold[k] = 2;
+        }
+    }
+    m->nruns = n;
+    free(old);
+}
+
 /* Cuts every chain into runs of cells that play through, each a UMD title: a run ends at a cell
    with a command, and a cell that holds its picture is one of its own. Needs the clips' picture
    counts, so it runs after the extraction. */
@@ -404,8 +487,8 @@ static void plan_runs(disc_menus *m)
                         m->runs[k].hold == r.hold && m->runs[k].nmarks == r.nmarks)
                         found = k;
                 if (found < 0) {
-                    if (m->nruns == MAX_TITLES)
-                        die("the disc needs more than 256 UMD titles", NULL);
+                    if (m->nruns == MAX_RUNS)
+                        die("the disc's menus have too many parts", NULL);
                     found = m->nruns;
                     m->runs[m->nruns++] = r;
                 }
@@ -413,6 +496,7 @@ static void plan_runs(disc_menus *m)
                     g->title[k] = found + 1;
             }
         }
+    join_holds(m);
 }
 
 int menus_marks(disc_menus *m, int clip_index, uint32_t *marks, int max)
@@ -918,6 +1002,8 @@ static void put_pgc(text *t, disc_menus *m, pgc *g, const char *id)
         int still = n->still, ms = 0, last = k == g->p.play.ncells - 1, ps = last ? g->p.play.pgc_still : 0;
         if (g->hold[k] && still != 255 && ps != 255)
             ms = (int)n->ms + 1000 * (still + ps);
+        if (g->hold[k] == 2)
+            ms = (int)(c->cells[g->ccell[k]].frames * 1001ull / 24);
         put(t, "%s%d, %d, %d, %d, %d, %d, %d, %d", k ? ", " : "", g->title[k], g->chapter[k], still, has_command(g, k) ? n->cmd : 0,
             g->page[k], g->last[k], ms, (g->hold[k] ? 1 : 0) | (g->menu[k] ? 2 : 0));
     }
