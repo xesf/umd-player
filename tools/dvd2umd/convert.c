@@ -399,16 +399,57 @@ void clip_audio_encode(job *j, clip *c)
 
 /* ---- pictures ---- */
 
+/* The largest access unit of an H.264 file with delimiters. */
+static uint32_t largest_picture(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    uint32_t last4 = 0xFFFFFFFF, n = 0, max = 0;
+    int ch;
+    if (!f)
+        die("cannot read", path);
+    while ((ch = getc(f)) != EOF) {
+        if (last4 == 1 && (ch & 0x1F) == 9) {
+            max = n - 4 > max && n > 4 ? n - 4 : max;
+            n = 4;
+        }
+        last4 = last4 << 8 | (uint32_t)ch;
+        n++;
+    }
+    fclose(f);
+    return n > max ? n : max;
+}
+
+/* Encodes a clip. vbv: the size of the decoder's buffer in kbit, which also limits a picture. */
+static void encode_video(job *j, clip *c, int kbps, const uint32_t *marks, int nmarks, int vbv);
+
 void clip_video_encode(job *j, clip *c, int kbps, const uint32_t *marks, int nmarks)
 {
-    char vob[1200], h264[1200], part[1210], stats[1200], qp[1200], rate[32], count[32], vf[320], pass_s[4];
+    char h264[1200], part[1210];
+    clip_path(j, c, "video.264", h264, sizeof(h264));
+    if (exists(h264))
+        return;
+    snprintf(part, sizeof(part), "%s.part", h264);
+    /* A PSP reads 65535 bytes of a picture and drops the rest. x264 can miss the limit a little. */
+    for (int vbv = 500;; vbv -= 60) {
+        encode_video(j, c, kbps, marks, nmarks, vbv);
+        if (largest_picture(part) <= 65535)
+            break;
+        if (vbv < 300)
+            die("cannot keep the pictures under 64 KB in", part);
+        fprintf(stderr, "  a picture is over 64 KB: encoding again\n");
+    }
+    finish_file(part, h264);
+}
+
+static void encode_video(job *j, clip *c, int kbps, const uint32_t *marks, int nmarks, int vbv)
+{
+    char vob[1200], h264[1200], part[1210], stats[1200], qp[1200], rate[32], count[32], vf[320], pass_s[4], buf[16];
     int passes = kbps ? 2 : 1;
     FILE *f;
 
     clip_path(j, c, "title.vob", vob, sizeof(vob));
     clip_path(j, c, "video.264", h264, sizeof(h264));
-    if (exists(h264))
-        return;
+    snprintf(buf, sizeof(buf), "%d", vbv);
     clip_path(j, c, "x264.stats", stats, sizeof(stats));
     clip_path(j, c, "chapters.qp", qp, sizeof(qp));
     snprintf(part, sizeof(part), "%s.part", h264);
@@ -477,7 +518,7 @@ void clip_video_encode(job *j, clip *c, int kbps, const uint32_t *marks, int nma
         enc[n++] = "--vbv-maxrate";
         enc[n++] = "6000";
         enc[n++] = "--vbv-bufsize";
-        enc[n++] = "6000";
+        enc[n++] = buf;
         enc[n++] = kbps ? "--bitrate" : "--crf";
         enc[n++] = rate;
         if (kbps) {
@@ -495,7 +536,6 @@ void clip_video_encode(job *j, clip *c, int kbps, const uint32_t *marks, int nma
         if (proc_pipe(dec, enc) != 0)
             die("the video encode failed for", vob);
     }
-    finish_file(part, h264);
 }
 
 /* ---- covers ---- */
