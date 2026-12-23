@@ -58,64 +58,101 @@ Screen sync, in the options panel's Picture list, chooses what paces a movie. Wi
 On the touch screen, a tap shows or hides the time bar; slide along it and lift your finger to jump there. On Android the bar also has an Options button, and a double tap goes 10 seconds back or forward; see [UMD Player on Android](docs/android.md).
 
 ## Make your own UMD
+`dvd2umd` converts a DVD into a UMD Video image that plays on a PSP, and in UMD Player like any other disc. The image keeps the film, the extras, the chapters, the audio tracks, the subtitles and the DVD's own menus. `dvd2umd` is a command-line tool that you build from source; the release downloads do not include it.
 
-`dvd2umd` converts a DVD into a UMD Video image that you play like any other disc. It keeps the film, the extras, the chapters, the audio tracks, the subtitles and the DVD's own menus. It is a command-line tool that you build from source; the release downloads do not include it.
+UMD Player also plays DVD images directly, so you do not have to convert a DVD for the Vita or a computer. A converted film is smaller (1.8 GB by default, instead of up to 8.5 GB) and uses the Vita's hardware video decoder.
 
-UMD Player also plays DVD images directly, so you do not have to convert them. A converted film is smaller (1.8 GB by default, instead of up to 8.5 GB) and uses the Vita's hardware video decoder.
-
-What you need:
+### What you need
 
 - A decrypted `.iso` image of a **PAL** DVD that you have the right to copy. NTSC DVDs, encrypted DVDs and video files such as `.mp4` or `.mkv` do not work.
 - macOS or Linux. The conversions so far were made on macOS.
-- FFmpeg, x264, CMake and libsndfile. On macOS: `brew install ffmpeg x264 cmake libsndfile`.
-- Free disk space: the two DVDs converted so far needed 9 and 12 GB of work files.
+- FFmpeg, x264, CMake and libsndfile. On macOS, install them with `brew install ffmpeg x264 cmake libsndfile`.
+- About 15 GB of free disk space for the work files.
 
-**1. Build `dvd2umd`**, in the `umd-player` folder:
+### Set up the tools (once)
 
-```
-make -C tools
-```
+1. Get the source of UMD Player, and build `dvd2umd`:
 
-**2. Build the sound encoder.** UMD sound is ATRAC3plus, which FFmpeg cannot encode. `dvd2umd` uses [atracdenc](https://github.com/dcherednik/atracdenc) with two patches from this repository:
+   ```
+   git clone https://github.com/xesf/umd-player
+   cd umd-player
+   make -C tools
+   ```
 
-```
-git clone --recursive https://github.com/dcherednik/atracdenc build/deps/atracdenc
-cd build/deps/atracdenc
-git checkout cb17070 && git submodule update --init --recursive
-git apply ../../../tools/dvd2umd/atracdenc-framesize.patch
-git apply ../../../tools/dvd2umd/atracdenc-gha-loop.patch
-sed -i.bak '/CMAKE_OSX_ARCHITECTURES/d' CMakeLists.txt     # macOS with Homebrew: build for this Mac only
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
-cd ../../..
-export ATRACDENC="$PWD/build/deps/atracdenc/build/src/atracdenc"
-```
+2. Build the sound encoder. UMD sound is ATRAC3plus, which FFmpeg cannot encode. `dvd2umd` uses [atracdenc](https://github.com/dcherednik/atracdenc) with two patches from this repository:
 
-**3. Look at the DVD, and make a short test.** `--list` shows the titles, and PAL or NTSC. `--seconds 20` converts only the start of each part, to check the result before the full conversion:
+   ```
+   git clone --recursive https://github.com/dcherednik/atracdenc build/deps/atracdenc
+   cd build/deps/atracdenc
+   git checkout cb17070 && git submodule update --init --recursive
+   git apply ../../../tools/dvd2umd/atracdenc-framesize.patch
+   git apply ../../../tools/dvd2umd/atracdenc-gha-loop.patch
+   sed -i.bak '/CMAKE_OSX_ARCHITECTURES/d' CMakeLists.txt     # macOS with Homebrew: build for this Mac only
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+   cd ../../..
+   ```
 
-```
-./build/host/dvd2umd movie-dvd.iso --list
-./build/host/dvd2umd movie-dvd.iso -o test.iso --seconds 20
-```
+3. Tell `dvd2umd` where the sound encoder is. Run this command again in every new terminal, in the `umd-player` folder:
 
-**4. Convert the whole disc**, then play it:
+   ```
+   export ATRACDENC="$PWD/build/deps/atracdenc/build/src/atracdenc"
+   ```
 
-```
-./build/host/dvd2umd movie-dvd.iso -o umd/movie.iso --title "My Movie"
-make run ARGS=umd/movie.iso
-```
+### Convert a DVD
+
+1. Look at the DVD. The list shows its titles, and if they are PAL or NTSC. A `*` marks the longest title, which `dvd2umd` treats as the film:
+
+   ```
+   ./build/host/dvd2umd movie-dvd.iso --list
+   ```
+
+2. Make a short test image. `--seconds 20` converts only the first 20 seconds of each scene:
+
+   ```
+   ./build/host/dvd2umd movie-dvd.iso -o test.iso --seconds 20
+   ```
+
+   Some DVDs with many subtitle tracks stop here with "late packets", because the cuts put too many subtitles together. The whole disc can still convert.
+
+3. Convert the whole disc. Each of the two DVDs converted so far took about half an hour on an Apple Silicon Mac:
+
+   ```
+   ./build/host/dvd2umd movie-dvd.iso -o umd/movie.iso --title "My Movie" --size 1950
+   ```
+
+   The last line of the output starts with `wrote umd/movie.iso`. If the conversion stops before that, run the same command again: it continues with the steps that are left.
+
+4. Play the image on your computer:
+
+   ```
+   make run ARGS=umd/movie.iso
+   ```
+
+5. Delete the work folder, `umd/movie.iso.work`, when the image plays well.
 
 | Option | What it does |
 |---|---|
-| `--title "Name"` | The name in the library. Without it, the DVD's volume name |
-| `--size MB` | The size to aim for: 1800 by default, about what a UMD holds. A larger size gives a better picture, up to 2500 kbit/s. For a PSP, keep the image under 2 GB: it is [reported](https://archive.org/details/qros-guide-to-encoding-psp-custom-umd-movies...image-by-cpf) not to play larger ones |
+| `--title "Name"` | The name that the player and the PSP show. Without it, the DVD's volume name |
+| `--size MB` | The size to aim for: 1800 by default, about what a UMD holds. A larger size gives a better picture, up to 2500 kbit/s. For a PSP, use 1950 or less: a PSP is [reported](https://archive.org/details/qros-guide-to-encoding-psp-custom-umd-movies...image-by-cpf) not to play images over 2 GB |
 | `--kbps N` | The film's video bit rate, instead of a size |
-| `--work DIR` | Where the work files go. Without it, a folder beside the output, named after it with `.work` at the end |
+| `--work DIR` | Where the work files go. Without it, a folder beside the image, named after it with `.work` at the end |
 
-If a conversion stops, run the same command again and it continues with the steps that are left. Use a new work folder when you change the options or the DVD. When the image plays well, delete the work folder.
+Use a new work folder when you change the options or the DVD, because `dvd2umd` reuses the files that it finds there.
 
-To play it on a Vita, copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). Set "Start with" to Disc to see the DVD's menus. Converted full discs have not been tested on a Vita or in Adrenaline yet.
+### Play the image on a PSP
 
-To play it on a PSP with ARK custom firmware, copy the image to `ISO/VIDEO/` on the memory stick. Make sure that the stick also has a `VIDEO` folder at the top, which can be empty: without it, the PSP lists no images. Then start the movie from Video > Memory Stick. A full DVD with its menus was tested on a PSP-2000 (ARK, 6.60). Images made with `dvd2umd` from v1.3.0 or earlier do not play on a PSP: convert the disc again, in a new work folder.
+You need a PSP with custom firmware. A full DVD with its menus was tested on a PSP-2000 with ARK (6.60).
+
+1. Copy the image to `ISO/VIDEO/` on the memory stick.
+2. Make sure that the memory stick has a `VIDEO` folder at the top. The folder can be empty, but without it the PSP does not list the image.
+3. On the PSP, go to Video > Memory Stick and start the movie. The PSP restarts, and shows the movie as a UMD in the drive.
+4. Start the UMD.
+
+If the PSP says "This video cannot be played" with the code 80108786, 80108785, 80108732 or 80108701, the image was made with `dvd2umd` from v1.3.0 or earlier. Update the source, build `dvd2umd` again, and convert the DVD in a new work folder.
+
+### Play the image on a Vita
+
+Copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). To see the DVD's menus, set "Start with" to Disc. Converted full discs have not been tested on a Vita or in Adrenaline yet.
 
 The [build plan](docs/plan/dvd-to-umd.md) explains how the conversion works and lists its limits.
 
