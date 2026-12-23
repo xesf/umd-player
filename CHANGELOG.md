@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.3.1 (2026-12-23)
 
-- `dvd2umd`: converted DVDs now play on a PSP, with their menus (tested on a PSP-2000). Images made with v1.3.0 stop there with error 80108786 or 80108732, so convert those discs again. The menus now stay within the PSP's limits (100 titles, a 512 KB menu file), the menu script is compiled the way the PSP expects, no picture is over 64 KB, and the highlights are where the PSP shows the video.
+- `dvd2umd`: converted DVDs now play on a PSP, with their menus (two full discs tested on a PSP-2000). Images made with v1.3.0 stop there with error 80108786 or 80108732, so convert those discs again. The menus now stay within the PSP's limits (100 titles, a 512 KB menu file), the menu script is compiled the way the PSP expects, no picture is over 64 KB, and the highlights are where the PSP shows the video.
 - The player reads menu files whose tables are compressed, which `dvd2umd` makes for discs with large menus.
 
 ## v1.3.0 (2026-12-22)

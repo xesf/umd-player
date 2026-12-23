@@ -141,7 +141,7 @@ Use a new work folder when you change the options or the DVD, because `dvd2umd` 
 
 ### Play the image on a PSP
 
-You need a PSP with custom firmware. A full DVD with its menus was tested on a PSP-2000 with ARK (6.60).
+You need a PSP with custom firmware. Two full DVDs with their menus were tested on a PSP-2000 with ARK (6.60).
 
 1. Copy the image to `ISO/VIDEO/` on the memory stick.
 2. Make sure that the memory stick has a `VIDEO` folder at the top. The folder can be empty, but without it the PSP does not list the image.

@@ -43,5 +43,5 @@ To check:
 - [ ] Windows: v1.2.2 fixes the stutter and the strip at the top of the picture in large and full-screen windows. Waiting for the user who reported it to confirm. If it still happens, ask for `%APPDATA%\umdplayer\log.txt` and the screen's refresh rate.
 - [ ] Screen sync on Windows, Linux (Steam Deck) and the Vita: built, but not yet tested on the hardware.
 - [x] `dvd2umd`: a full DVD with its menus on a real PSP (*Mad Max*, PSP-2000 with ARK, 2026-12-23).
-- [ ] `dvd2umd`: *Star Wars* on the PSP: its menu file is compressed, which *Mad Max*'s is not.
+- [x] `dvd2umd`: *Star Wars* on the PSP, with a compressed menu file (2026-12-23).
 - [ ] `dvd2umd`: the two full-disc images on the Vita, in umdplayer and in Adrenaline (see [docs/plan/dvd-to-umd.md](docs/plan/dvd-to-umd.md)).
