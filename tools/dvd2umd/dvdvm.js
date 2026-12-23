@@ -331,8 +331,11 @@ function seek(c) {
         if (C[k * 8] == pt && C[k * 8 + 1] == c && C[k * 8 + 5] == e) { setCell(k); return; }
 }
 
+/* A PSP's chapter event has no playListNumber. */
 function onCh(i) {
-    if (i.playListNumber != pt || st != 1) return;
+    var t = i.playListNumber;
+    if (t == undefined) t = movieplayer.getPlayerStatus().playListNumber;
+    if (t != pt || st != 1) return;
     if (on && (hold || i.chapterNumber == pc)) return;
     on = 1;
     if (i.chapterNumber != pc) seek(i.chapterNumber);
