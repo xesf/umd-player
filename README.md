@@ -113,7 +113,9 @@ make run ARGS=umd/movie.iso
 
 If a conversion stops, run the same command again and it continues with the steps that are left. Use a new work folder when you change the options or the DVD. When the image plays well, delete the work folder.
 
-To play it on a Vita, copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). Set "Start with" to Disc to see the DVD's menus. Converted full discs have not been tested on a Vita or in Adrenaline yet, and a first test on a PSP-2000 failed with error 80108786, which we are looking into.
+To play it on a Vita, copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). Set "Start with" to Disc to see the DVD's menus. Converted full discs have not been tested on a Vita or in Adrenaline yet.
+
+To play it on a PSP with ARK custom firmware, copy the image to `ISO/VIDEO/` on the memory stick. Make sure that the stick also has a `VIDEO` folder at the top, which can be empty: without it, the PSP lists no images. Then start the movie from Video > Memory Stick. A full DVD with its menus was tested on a PSP-2000 (ARK, 6.60). Images made with `dvd2umd` from v1.3.0 or earlier do not play on a PSP: convert the disc again, in a new work folder.
 
 The [build plan](docs/plan/dvd-to-umd.md) explains how the conversion works and lists its limits.
 

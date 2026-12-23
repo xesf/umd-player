@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `dvd2umd`: converted DVDs now play on a PSP, with their menus (tested on a PSP-2000). Images made with v1.3.0 stop there with error 80108786 or 80108732, so convert those discs again. The menus now stay within the PSP's limits (100 titles, a 512 KB menu file), the menu script is compiled the way the PSP expects, no picture is over 64 KB, and the highlights are where the PSP shows the video.
+- The player reads menu files whose tables are compressed, which `dvd2umd` makes for discs with large menus.
+
 ## v1.3.0 (2026-12-22)
 
 - Speed, a new row in the options panel: a movie plays at 0.5x, 0.75x, 1x, 1.25x or 1.5x, on UMDs and DVDs, with voices and music at their own pitch. The time bar shows the speed when it is not 1x. Disc menus, intros and interactive discs always play at 1x, and the speed goes back to 1x when the movie is left. Not yet tested on a Vita: if a movie stutters there at 1.25x or 1.5x, please open an issue. Requested in issue #3.
