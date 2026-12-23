@@ -313,7 +313,7 @@ int main(int argc, char **argv)
     nmarks = menus_marks(m, film, marks, 4096);
     clip_video_encode(&j, &clips[film], j.kbps, marks, nmarks);
     clip_mux(&j, &clips[film]);
-    clip_cover(&j, &clips[film], "icon0.png", 288, 160, seconds * 0.3);
+    clip_cover(&j, &clips[film], "icon0.png", 144, 80, seconds * 0.3);
     clip_cover(&j, &clips[film], "pic1.png", 480, 272, seconds * 0.3);
     write_image(&j, m, title);
     dvd_nav_close(j.nav);
