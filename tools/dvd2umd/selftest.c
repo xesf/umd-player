@@ -179,6 +179,10 @@ static void test_rco(void)
         return;
     check(r.image_count == 2 && r.object_count == 5, "rco counts");
     check(r.script && r.script_size == 10 && memcmp(r.script, "VSMXscript", 10) == 0, "rco script");
+    {
+        uint32_t at = f[0x14] | (uint32_t)f[0x15] << 8;
+        check(f[at] == 1 && f[at + 1] == 2 && f[at + 8] == 0x28, "rco header points at the script, as the PSP reads it");
+    }
     check(r.images[1].size == 8 && memcmp(r.images[1].data, "abcdefgh", 8) == 0, "rco image data");
     for (int i = 0; i < 5; i++) {
         const rco_object *a = &o[i], *b = &r.objects[i];

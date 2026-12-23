@@ -48,6 +48,17 @@ UMD_VIDEO/
 
 Use `TITLE` from `UMD_VIDEO/PARAM.SFO` as the movie name. The name in `PLAYLIST.UMD` is an authoring name such as `UMDV-SAMPLE`.
 
+## What the PSP refuses
+
+Status: verified with firmware 6.61's `video_main_plugin.prx`, run in PPSSPP 2.0.2. A PSP-2000 shows the same 80108786 and 80108732.
+
+| Error | Cause |
+|---|---|
+| 80108732 | `PLAYLIST.UMD` cannot be loaded, for example because it has more than 100 titles (100 load, 101 do not) |
+| 80108785 | No `.RCO` file in `RESOURCE`: a disc without menus does not start |
+| 80108786 | The `.RCO` file is larger than 512 KB (524288 bytes) |
+| 80108701 | The `.RCO` file loads, but its script or its tables are not as expected |
+
 ## `PLAYLIST.UMD`
 
 Status: verified. The layout first came from the endlessparadigm forum. We confirmed it on 5 discs: the length fields chain to the exact end of every file. The fields the forum called "always zero" are the top 16 bits of 48-bit times.

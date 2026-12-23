@@ -236,7 +236,7 @@ uint8_t *rco_write(const rco *r, const char *script_name, uint32_t *size)
 {
     writer w;
     buf *b = &w.out;
-    uint32_t main_at, script, script_at, img = NONE, obj, prev = 0, img_data = 0, pages = 0;
+    uint32_t main_at, script, img = NONE, obj, prev = 0, img_data = 0, pages = 0;
     int count = r->object_count > r->image_count ? r->object_count : r->image_count;
 
     memset(&w, 0, sizeof(w));
@@ -263,10 +263,9 @@ uint8_t *rco_write(const rco *r, const char *script_name, uint32_t *size)
     set32(b, main_at + 0x1C, 0);
     set32(b, 0x10, main_at);
 
-    script = entry(b, T_SCRIPT, 0, NONE, 1, 1, main_at);
+    /* The script has no table entry around it: the PSP reads it at this offset itself. */
+    script = entry(b, T_SCRIPT, 1, add_string(&w.labels, script_name), 0, 0, main_at);
     set32(b, 0x14, script);
-    script_at = entry(b, T_SCRIPT, 1, add_string(&w.labels, script_name), 0, 0, script);
-    (void)script_at;
     add32(b, 0);
     add32(b, r->script_size);
     add_bytes(b, r->script, r->script_size);

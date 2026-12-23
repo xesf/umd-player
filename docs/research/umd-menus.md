@@ -44,7 +44,7 @@ All values are little-endian. The 18 files on the test discs are version `0x71`.
 | `0x00` | Magic `\0PRF` |
 | `0x04` | Version (`0x71`) |
 | `0x10` | Offset of the main table (always `0xA4`) |
-| `0x14` | Offset of the script table |
+| `0x14` | Offset of the script entry itself (type 2, subtype 1): the script has no table entry around it. With one, the PSP finds no script and stops with 80108701 |
 | `0x1C` | Offset of the sound table entry (Kill Bill Vol. 2: `0xF81C`), or `0xFFFFFFFF` |
 | `0x24` | Offset of the image table |
 | `0x30` | Offset of the object (widget) table |
