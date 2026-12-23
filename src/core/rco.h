@@ -86,6 +86,7 @@ typedef struct rco_sound {
     uint32_t size[2];
 } rco_sound;
 typedef struct rco {
+    uint8_t *unpacked;        /* a compressed file, opened up; NULL for others */
     const uint8_t *file;
     uint32_t file_size;
     const uint8_t *script;    /* VSMX, or NULL */

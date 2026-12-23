@@ -22,7 +22,12 @@
 #define MAX_TITLES 100                  /* the PSP refuses a PLAYLIST.UMD with more (80108732) */
 #define MAX_RUNS   1000
 #define MAX_HOLDS  49                   /* held pictures in one title, two chapters each */
+#define MAX_RCO    524288               /* the PSP refuses a larger RESOURCE file (80108786) */
 #define SHORT_MS   (10 * 60 * 1000)     /* shorter titles are searched for buttons */
+/* The width of the 720 pixels of video in menu units (854 wide, centred), with the pixel shapes
+   that convert.c gives the video. Measured on the PSP's XMB: it cuts what is outside. */
+#define WIDE_UNITS   (720 * 40.0 / 33)
+#define NARROW_UNITS (720 * 10.0 / 11)
 #define HLI_SECTORS 4000
 
 typedef struct pgc {
@@ -569,6 +574,7 @@ typedef struct menu_file {
     int image_cap, object_cap;
     char *names;                        /* room for the generated names */
     size_t names_len;
+    int colours;                        /* in a picture, at most */
 } menu_file;
 
 static char *mf_name(menu_file *f, const char *fmt, ...)
@@ -669,8 +675,8 @@ static int add_picture(menu_file *f, const pgc *g, const dvd_spu *sp, int x0, in
                        char *name, float alpha)
 {
     int bx0 = 1 << 20, by0 = 1 << 20, bx1 = -1, by1 = -1;
-    double kx = g->p.play.wide ? 854.0 / g->p.play.width : 640.0 / g->p.play.width, ky = 480.0 / g->p.play.height;
-    double left = g->p.play.wide ? 0 : 107;
+    double all = g->p.play.wide ? WIDE_UNITS : NARROW_UNITS, kx = all / g->p.play.width, ky = 480.0 / g->p.play.height;
+    double left = 427 - all / 2;
     for (int y = 0; y < sp->h; y++)
         for (int x = 0; x < sp->w; x++) {
             int vx = sp->x + x, vy = sp->y + y;
@@ -697,7 +703,7 @@ static int add_picture(menu_file *f, const pgc *g, const dvd_spu *sp, int x0, in
             memcpy(cut + (size_t)y * (size_t)w * 4, sp->rgba + ((size_t)(by0 + y) * (size_t)sp->w + (size_t)bx0) * 4, (size_t)w * 4);
         big = pngw_scale(cut, w, h, ux0 * scale - gx0, uy0 * scale - gy0, ux1 * scale - gx0, uy1 * scale - gy0, gx1 - gx0,
                          gy1 - gy0);
-        png = pngw_16(big, gx1 - gx0, gy1 - gy0, &size);
+        png = pngw_few(big, gx1 - gx0, gy1 - gy0, f->colours, &size);
         free(cut);
         free(big);
         o = add_object(f, RCO_PLANE, parent, name);
@@ -730,8 +736,8 @@ static void add_page(job *j, menu_file *f, page *pg, int n, int clear)
     dvd_spu sp;
     int have = read_spu(j, g, pg->first, &sp) == 0, count = pg->h.count, me = f->r.object_count;
     rco_object *o = add_object(f, RCO_PAGE, -1, mf_name(f, "p%d", n));
-    double kx = g->p.play.wide ? 854.0 / g->p.play.width : 640.0 / g->p.play.width, ky = 480.0 / g->p.play.height;
-    double left = g->p.play.wide ? 0 : 107;
+    double all = g->p.play.wide ? WIDE_UNITS : NARROW_UNITS, kx = all / g->p.play.width, ky = 480.0 / g->p.play.height;
+    double left = 427 - all / 2;
 
     o->action[RCO_PAGE_CANCEL].event = "script:/main/bk";
     for (int b = 0; b < count; b++) {
@@ -1138,7 +1144,7 @@ static char *write_script(job *j, disc_menus *m)
     return t.s;
 }
 
-uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
+static uint8_t *build_rco(job *j, disc_menus *m, int colours, uint32_t *size)
 {
     menu_file f;
     uint8_t blank[4] = {0}, *png, *code, *out;
@@ -1149,6 +1155,7 @@ uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
 
     plan_runs(m);
     memset(&f, 0, sizeof(f));
+    f.colours = colours;
     f.names = malloc(1 << 22);
     /* one clear pixel: the player stretches it over any button, which a larger picture it may not */
     png = pngw_16(blank, 1, 1, &png_size);
@@ -1170,6 +1177,15 @@ uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
     out = rco_write(&f.r, "main", size);
     if (!out)
         die("cannot write the menu file", NULL);
+    if (*size > MAX_RCO) {               /* a file that fits stays plain, for umdplayer 1.3.0 */
+        size_t zsize;
+        uint8_t *z = pngw_zlib(out + 0xA4, rco_tables(out, *size), &zsize), *packed = z ? rco_pack(out, z, (uint32_t)zsize, size) : NULL;
+        if (!packed)
+            die("cannot write the menu file", NULL);
+        free(z);
+        free(out);
+        out = packed;
+    }
     fprintf(stderr, "menus: %d pages, %d pictures, %d widgets, script %u KB, file %u KB; %d UMD titles\n", m->npages,
             f.r.image_count, f.r.object_count, code_size / 1024, *size / 1024, m->nruns);
     for (int i = 0; i < f.r.image_count; i++)
@@ -1180,4 +1196,18 @@ uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
     free(js);
     free(code);
     return out;
+}
+
+uint8_t *menus_rco(job *j, disc_menus *m, uint32_t *size)
+{
+    static const int colours[] = {16, 12, 10, 8, 7, 6, 5, 4, 3};
+    uint8_t *out = NULL;
+    for (int i = 0; i < 9; i++) {
+        free(out);
+        out = build_rco(j, m, colours[i], size);
+        if (*size <= MAX_RCO)
+            return out;
+    }
+    die("the menus need a file over 512 KB, which a PSP refuses", NULL);
+    return NULL;
 }

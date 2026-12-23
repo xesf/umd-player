@@ -288,8 +288,9 @@ static uint8_t *d_picture(void)
             if (len < size)
                 continue;
             if (dvd_spu_decode_menu(unit, size, d.p.palette, &sp) == 0) {
-                double kx = d.p.wide ? (double)PW / d.p.width : PW * 0.75 / d.p.width, ky = (double)PH / d.p.height;
-                double left = d.p.wide ? 0 : PW * 0.125;
+                /* the video's 720 pixels on the menu layer, as a PSP shows them (menus.c) */
+                double all = PW / 854.0 * 720 * (d.p.wide ? 40.0 / 33 : 10.0 / 11);
+                double kx = all / d.p.width, ky = (double)PH / d.p.height, left = (PW - all) / 2;
                 uint8_t *out;
                 dvd_spu_highlight(&sp, d.p.palette, k < 0 ? 0 : b->x0, b->y0, k < 0 ? -1 : b->x1, b->y1,
                                   k < 0 ? none : d.h.sel_color[k], k < 0 ? none : d.h.sel_alpha[k]);

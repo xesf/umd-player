@@ -1,4 +1,5 @@
 #include "rco.h"
+#include "png.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -323,6 +324,45 @@ static int image_at(const rco *r, uint32_t img_table, uint32_t off)
     return -1;
 }
 
+/* A file whose tables are compressed (the upper half of byte 0x0C is 1, zlib): at 0xA4 the packed
+   and the full size and the longest text, then the data. The offsets in the header are those of
+   the full tables, except the image and sound data's, which count in the file. Returns the
+   file without compression, or NULL. */
+static uint8_t *unpack(const uint8_t *d, uint32_t size, uint32_t *full)
+{
+    rco f = {0};
+    uint32_t packed, tables, rest, tail;
+    uint8_t *out;
+
+    f.file = d;
+    f.file_size = size;
+    packed = rd32(&f, 0xA4);
+    tables = rd32(&f, 0xA8);
+    if (size < 0xB6 || packed < 6 || packed > size - 0xB0 || tables > (16u << 20))
+        return NULL;
+    rest = 0xB0 + ((packed + 3) & ~3u);
+    tail = rest < size ? size - rest : 0;
+    if ((out = malloc(0xA4 + (size_t)tables + tail)) == NULL)
+        return NULL;
+    memcpy(out, d, 0xA4);
+    if (inflate_raw(d + 0xB2, packed - 2, out + 0xA4, tables) != (int64_t)tables) {
+        free(out);
+        return NULL;
+    }
+    memcpy(out + 0xA4 + tables, d + rest, tail);
+    out[0x0C] &= 0x0F;
+    for (int at = 0x80; at <= 0x88; at += 8) {
+        uint32_t v = rd32(&f, (uint32_t)at);
+        if (v != 0xFFFFFFFF && v >= rest) {
+            v = v - rest + 0xA4 + tables;
+            for (int k = 0; k < 4; k++)
+                out[at + k] = (uint8_t)(v >> 8 * k);
+        }
+    }
+    *full = 0xA4 + tables + tail;
+    return out;
+}
+
 int rco_parse(rco *r, const uint8_t *data, uint32_t size)
 {
     parser ps;
@@ -331,6 +371,11 @@ int rco_parse(rco *r, const uint8_t *data, uint32_t size)
     memset(r, 0, sizeof(*r));
     if (size < 0xA4 || memcmp(data, "\0PRF", 4) != 0)
         return -1;
+    if (data[0x0C] >> 4) {
+        if (data[0x0C] >> 4 != 1 || (r->unpacked = unpack(data, size, &size)) == NULL)
+            return -1;
+        data = r->unpacked;
+    }
     r->file = data;
     r->file_size = size;
     memset(&ps, 0, sizeof(ps));
@@ -388,6 +433,7 @@ void rco_free(rco *r)
     free(r->anims);
     free(r->steps);
     free(r->sounds);
+    free(r->unpacked);
     memset(r, 0, sizeof(*r));
 }
 

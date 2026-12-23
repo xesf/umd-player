@@ -82,7 +82,7 @@ static uint32_t hash3(const uint8_t *p)
     return ((uint32_t)p[0] << 16 ^ (uint32_t)p[1] << 8 ^ p[2]) * 2654435761u >> 17;
 }
 
-static uint8_t *zlib_pack(const uint8_t *d, uint32_t n, size_t *out)
+uint8_t *pngw_zlib(const uint8_t *d, uint32_t n, size_t *out)
 {
     bits b = {0};
     int32_t *head = malloc(HASH_SIZE * sizeof(int32_t)), *prev = malloc((n + 1) * sizeof(int32_t));
@@ -191,14 +191,14 @@ static int colour_dist(const uint8_t *a, const uint8_t *b)
     return d + 2 * (a[3] - b[3]) * (a[3] - b[3]);
 }
 
-/* Picks up to 16 colours: the most used one, then each time the colour whose pixels are worst
+/* Picks up to max colours: the most used one, then each time the colour whose pixels are worst
    off with those picked. */
-static int pick_palette(colour *col, int n, uint8_t pal[16][4])
+static int pick_palette(colour *col, int n, int max, uint8_t pal[16][4])
 {
     int np = 0, *best = malloc(sizeof(int) * (size_t)(n ? n : 1));
     for (int i = 0; i < n; i++)
         best[i] = 1 << 28;
-    while (np < 16) {
+    while (np < max) {
         int pick = -1;
         double worst = 0;
         for (int i = 0; i < n; i++) {
@@ -221,7 +221,9 @@ static int pick_palette(colour *col, int n, uint8_t pal[16][4])
     return np;
 }
 
-uint8_t *pngw_16(const uint8_t *rgba, int w, int h, uint32_t *size)
+uint8_t *pngw_16(const uint8_t *rgba, int w, int h, uint32_t *size) { return pngw_few(rgba, w, h, 16, size); }
+
+uint8_t *pngw_few(const uint8_t *rgba, int w, int h, int max, uint32_t *size)
 {
     enum { TABLE = 1 << 14 };
     colour *col = calloc(TABLE, sizeof(colour));
@@ -270,7 +272,7 @@ uint8_t *pngw_16(const uint8_t *rgba, int w, int h, uint32_t *size)
         if (n >= 0)
             break;
     }
-    np = pick_palette(col, n, pal);
+    np = pick_palette(col, n, max, pal);
     if (np == 0) {
         memset(pal, 0, sizeof(pal));
         np = 1;
@@ -299,7 +301,7 @@ uint8_t *pngw_16(const uint8_t *rgba, int w, int h, uint32_t *size)
     }
     free(col);
     free(slot);
-    z = zlib_pack(raw, (uint32_t)((stride + 1) * (size_t)h), &zlen);
+    z = pngw_zlib(raw, (uint32_t)((stride + 1) * (size_t)h), &zlen);
     free(raw);
     if (!z)
         return NULL;

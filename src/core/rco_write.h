@@ -12,4 +12,10 @@
    unique in its table. Returns a malloc'd file, or NULL. */
 uint8_t *rco_write(const rco *r, const char *script_name, uint32_t *size);
 
+/* The part of a file from rco_write that a compressed file packs: from 0xA4, this many bytes. */
+uint32_t rco_tables(const uint8_t *file, uint32_t size);
+
+/* The same file with that part replaced by z, its zlib form. Returns a malloc'd file, or NULL. */
+uint8_t *rco_pack(const uint8_t *file, const uint8_t *z, uint32_t zsize, uint32_t *size);
+
 #endif

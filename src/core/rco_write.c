@@ -350,3 +350,33 @@ out:
     *size = b->len;
     return b->p;
 }
+
+static uint32_t get32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+uint32_t rco_tables(const uint8_t *file, uint32_t size)
+{
+    return (get32(file + 0x80) == NONE ? size : get32(file + 0x80)) - HEADER;
+}
+
+uint8_t *rco_pack(const uint8_t *file, const uint8_t *z, uint32_t zsize, uint32_t *size)
+{
+    buf b = {0};
+    uint32_t tables = rco_tables(file, *size), images;
+    add_bytes(&b, file, HEADER);
+    add32(&b, zsize);
+    add32(&b, tables);
+    add32(&b, 0);                        /* the longest text: there is none */
+    add_bytes(&b, z, zsize);
+    images = b.len;
+    add_bytes(&b, file + HEADER + tables, *size - HEADER - tables);
+    if (b.failed) {
+        free(b.p);
+        return NULL;
+    }
+    b.p[0x0C] = 0x11;
+    set32(&b, 0x38, images);
+    if (get32(file + 0x80) != NONE)
+        set32(&b, 0x80, images);
+    *size = b.len;
+    return b.p;
+}
