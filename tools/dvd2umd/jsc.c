@@ -411,6 +411,13 @@ static void assignment(comp *c)
             emit(c, c->code[2 * (c->n - 1)], c->code[2 * (c->n - 1) + 1]);
             assignment(c);
             emit(c, op == '+' ? 0x02 : 0x03, 0);
+        } else if (last == 0x2F || last == 0x34) {
+            /* The PSP sets a property with an instruction of its own: assigning to a reference
+               changes only a copy when the object is the player's (controller.onMenu = ...). */
+            uint32_t key = c->code[2 * --c->n + 1];
+            assignment(c);
+            emit(c, last == 0x2F ? 0x31 : 0x36, key);
+            return;
         } else {
             assignment(c);
         }
