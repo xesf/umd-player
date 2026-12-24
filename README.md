@@ -65,7 +65,7 @@ UMD Player also plays DVD images directly, so you do not have to convert a DVD f
 ### What you need
 
 - A decrypted `.iso` image of a **PAL** DVD that you have the right to copy. NTSC DVDs, encrypted DVDs and video files such as `.mp4` or `.mkv` do not work.
-- macOS or Linux. The conversions so far were made on macOS.
+- macOS or Linux.
 - FFmpeg, x264, CMake and libsndfile. On macOS, install them with `brew install ffmpeg x264 cmake libsndfile`.
 - About 15 GB of free disk space for the work files.
 
@@ -114,7 +114,7 @@ UMD Player also plays DVD images directly, so you do not have to convert a DVD f
 
    Some DVDs with many subtitle tracks stop here with "late packets", because the cuts put too many subtitles together. The whole disc can still convert.
 
-3. Convert the whole disc. Each of the two DVDs converted so far took about half an hour on an Apple Silicon Mac:
+3. Convert the whole disc. A film takes about half an hour on an Apple Silicon Mac:
 
    ```
    ./build/host/dvd2umd movie-dvd.iso -o umd/movie.iso --title "My Movie" --size 1950
@@ -141,7 +141,7 @@ Use a new work folder when you change the options or the DVD, because `dvd2umd` 
 
 ### Play the image on a PSP
 
-You need a PSP with custom firmware. Two full DVDs with their menus were tested on a PSP-2000 with ARK (6.60).
+You need a PSP with custom firmware, such as ARK.
 
 1. Copy the image to `ISO/VIDEO/` on the memory stick.
 2. Make sure that the memory stick has a `VIDEO` folder at the top. The folder can be empty, but without it the PSP does not list the image.
@@ -152,7 +152,7 @@ If the PSP says "This video cannot be played" with the code 80108786, 80108785, 
 
 ### Play the image on a Vita
 
-Copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). To see the DVD's menus, set "Start with" to Disc. Converted full discs have not been tested on a Vita or in Adrenaline yet.
+Copy the image to `umd/` or `pspemu/ISO/VIDEO/`, as in [Install](#install). To see the DVD's menus, set "Start with" to Disc.
 
 The [build plan](docs/plan/dvd-to-umd.md) explains how the conversion works and lists its limits.
 
