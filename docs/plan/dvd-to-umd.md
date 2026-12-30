@@ -161,14 +161,14 @@ The UMD video settings copy what the test discs use:
 | Reference frames | 2 (umdplayer's Vita decoder allows 5) | verified |
 | B-frames | 1, no B-pyramid | verified on film discs |
 | Weighted prediction, direct mode | None (`--weightp 0 --no-weightb`), spatial direct (`--direct spatial`). x264's defaults (implicit weighted B, temporal direct with `--preset slow`) are not on any disc, and `h264dectest` rejects them | verified 2026-12-16 |
-| Picture timing on film discs | Plain 23.976 frames: `pic_struct` 0 on every picture, VUI tick 1001/48000, PTS step 3753.75 rounded (90000, 93754, 97508, 101261). No pulldown flags; only 29.97 discs carry `pic_struct` 3 to 6 | verified on *Sixth Sense*, *Sky High*, *Speed* |
+| Picture timing on film discs | Plain 23.976 frames: `pic_struct` 0 on every picture, 48000/1001 fields a second (from ffprobe, which reduces the numbers), PTS step 3753.75 rounded (90000, 93754, 97508, 101261). No pulldown flags; only 29.97 discs carry `pic_struct` 3 to 6 | verified on *Sixth Sense*, *Sky High*, *Speed* |
 | GOP | One IDR every 1.0 to 2.5 s, each with SPS and PPS. `dvd2umd`: at most 1.0 s, and one at every chapter start | verified on the discs |
 | Access unit delimiter | On every access unit | verified |
 | SEI `pic_struct` | On every access unit | verified |
 | VUI timing | `num_units_in_tick = 4004`, `time_scale = 240000` (see the note below) | verified |
 | Peak bit rate (VBV) | Not measured | guess, measure in Phase 0 |
 
-Note on timing: x264 writes its own VUI timing values. The values are allowed to differ from the discs if the frame durations are the same. Phase 3 checks that the PSP accepts x264's values.
+Note on timing: x264 writes 1001 and 48000 for film. A PSP needs 5005 and 240000, the same rate, so `dvd2umd` changes them in the SPS (see [What the PSP refuses](../formats/umd-video.md#what-the-psp-refuses)).
 
 Each source type gets its own filter chain:
 
