@@ -148,6 +148,8 @@ You need a PSP with custom firmware, such as ARK.
 3. On the PSP, go to Video > Memory Stick and start the movie. The PSP restarts, and shows the movie as a UMD in the drive.
 4. Start the UMD.
 
+If a film slows down, loses its sound or freezes on the PSP after a few minutes, the image was made with `dvd2umd` from v1.3.1 or earlier. Update the source, build `dvd2umd` again, and convert the DVD again.
+
 If the PSP says "This video cannot be played" with the code 80108786, 80108785, 80108732 or 80108701, the image was made with `dvd2umd` from v1.3.0 or earlier. Update the source, build `dvd2umd` again, and convert the DVD in a new work folder.
 
 ### Play the image on a Vita

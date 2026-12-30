@@ -3,7 +3,8 @@
    compiles both with jsc.c. docs/plan/dvd-to-umd.md, Phase 8.
 
    Tables from menus.c:
-     FP        the First Play chain; PG the chains, menus and titles in one list
+     FP        the First Play chain; PG the chains, menus and titles in one list: functions that
+               return the chain
      BM CM     first index and count of the disc menu's [0] and each title set's menu chains
      BT CT     the same for the title chains; NV title sets; LT the longest title
      ME        entry chain of each menu type (2 title, 3 root, ... 7), by title set, [0] the disc's
@@ -86,6 +87,7 @@ function enter(d, v, n, p) {
     if (!r) return -1;
     D = d;
     if (d >= 2) V = v;
+    r = r();
     N = n; P = r; C = r[8]; nc = C.length / 8;
     if (d == 3 && r[4]) { VT = r[4]; TN = ttnOf(v, VT); }
     st = 0; rn = 0;

@@ -58,9 +58,11 @@ Status: verified with firmware 6.61's `video_main_plugin.prx`, run in PPSSPP 2.0
 | 80108785 | No `.RCO` file in `RESOURCE`: a disc without menus does not start |
 | 80108786 | The `.RCO` file is larger than 512 KB (524288 bytes) |
 | 80108701 | The `.RCO` file loads, but its script or its tables are not as expected |
+| 80108702 | The menu script stopped the player, for example because it used all of its memory: a script's data (not its code) has 512 KB |
 
 Limits that give no error:
 
+- The SPS timing of 24000/1001 film with `pic_struct` 0 must be `num_units_in_tick = 5005`, `time_scale = 240000`. The player compares the first number with 5005 (`video_main_plugin.prx` 0x147EC). With 1001 and 48000, the same rate, it takes the film for 60 Hz video: the picture runs ahead of the sound, and after 2 to 4 minutes the film freezes. A PSP-2000 slowed down and crashed. PPSSPP 2.0.2 hides this, because it gives the player numbers of its own.
 - A picture (an access unit) of 65536 bytes or more: the PSP decodes its first 65535 bytes, so the lower part of the picture is damaged.
 - The 720 pixels of video are 872.7 menu units wide with the pixel shape 40:33 (654.5 with 10:11), centred on the 854 units of the screen. The PSP cuts what is outside.
 

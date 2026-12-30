@@ -1003,7 +1003,8 @@ static void put_pgc(text *t, disc_menus *m, pgc *g, const char *id)
         snprintf(cell, sizeof(cell), "%sc", id);
         put_choice(t, cell, cmd + 8 * (g->p.npre + g->p.npost), g->p.ncmd, 8);
     }
-    put(t, "var %s = [%d, %d, %d, %d, %d, %d, [", id, g->p.next, g->p.prev, g->p.goup, g->p.play.pgc_still, g->p.vts_ttn,
+    /* A function, so that only the chain in use is in memory: a PSP's scripts have 512 KB in all. */
+    put(t, "function %s() { return [%d, %d, %d, %d, %d, %d, [", id, g->p.next, g->p.prev, g->p.goup, g->p.play.pgc_still, g->p.vts_ttn,
         g->p.pgc_cells);
     for (int i = 0; i < g->nprog; i++)
         put(t, "%s%d", i ? ", " : "", g->prog[i]);
@@ -1048,7 +1049,7 @@ static void put_pgc(text *t, disc_menus *m, pgc *g, const char *id)
     } else {
         put(t, "], [");
     }
-    put(t, "], %d];\n", g->dom == 3 && g->ms >= SHORT_MS);
+    put(t, "], %d]; }\n", g->dom == 3 && g->ms >= SHORT_MS);
 }
 
 static void put_table(text *t, const char *name, const int *v, int n)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `dvd2umd`: films made with v1.3.1 or earlier slow down and freeze on a PSP after a few minutes, and can crash it. The video's timing is now written as the PSP expects. To repair an image, run the same command again if you still have its work folder; it only takes a minute. Otherwise convert the DVD again.
+- `dvd2umd`: episodes that a DVD lists several times are stored once, long titles share the size budget, and discs with very large menus start on a PSP.
+
 ## v1.3.1 (2026-12-23)
 
 - `dvd2umd`: converted DVDs now play on a PSP, with their menus (two full discs tested on a PSP-2000). Images made with v1.3.0 stop there with error 80108786 or 80108732, so convert those discs again. The menus now stay within the PSP's limits (100 titles, a 512 KB menu file), the menu script is compiled the way the PSP expects, no picture is over 64 KB, and the highlights are where the PSP shows the video.

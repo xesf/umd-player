@@ -399,6 +399,161 @@ void clip_audio_encode(job *j, clip *c)
 
 /* ---- pictures ---- */
 
+/* ---- the SPS's timing ---- */
+
+typedef struct sps_bits {
+    uint8_t *p;
+    int pos, end;                   /* in bits */
+} sps_bits;
+
+static uint32_t sps_u(sps_bits *b, int n)
+{
+    uint32_t v = 0;
+    while (n-- > 0) {
+        v = v << 1 | (b->pos < b->end ? b->p[b->pos >> 3] >> (7 - (b->pos & 7)) & 1u : 0);
+        b->pos++;
+    }
+    return v;
+}
+
+static uint32_t sps_ue(sps_bits *b)
+{
+    int z = 0;
+    while (z < 31 && b->pos < b->end && !sps_u(b, 1))
+        z++;
+    return (1u << z) - 1 + sps_u(b, z);
+}
+
+static void sps_put32(sps_bits *b, int at, uint32_t v)
+{
+    for (int i = 0; i < 32; i++, at++) {
+        uint8_t bit = (uint8_t)(0x80 >> (at & 7));
+        b->p[at >> 3] = (uint8_t)(v >> (31 - i) & 1 ? b->p[at >> 3] | bit : b->p[at >> 3] & ~bit);
+    }
+}
+
+/* Main profile, frames only, as x264 writes it here. Sets num_units_in_tick 5005 and time_scale
+   240000 for 24000/1001 pictures a second. nal: after the start code. Returns the new size, or 0
+   for an SPS that is not as expected. out must hold size * 3 / 2 + 8 bytes. */
+static int sps_set_timing(const uint8_t *nal, int size, uint8_t *out)
+{
+    uint8_t raw[256];
+    sps_bits b = {raw, 0, 0};
+    int n = 0, w = 0, zeros = 0;
+    if (size < 8 || size > 200 || (nal[0] & 0x1F) != 7 || nal[1] != 77)
+        return 0;
+    for (int i = 0; i < size; i++) {        /* without the emulation prevention bytes */
+        if (zeros == 2 && nal[i] == 3) {
+            zeros = 0;
+            continue;
+        }
+        zeros = nal[i] ? 0 : zeros + 1;
+        raw[n++] = nal[i];
+    }
+    b.end = n * 8;
+    b.pos = 32;
+    sps_ue(&b);                             /* id */
+    sps_ue(&b);                             /* log2_max_frame_num */
+    if (sps_ue(&b) != 0)                    /* picture order count type 0 */
+        return 0;
+    sps_ue(&b);
+    sps_ue(&b);                             /* reference frames */
+    sps_u(&b, 1);
+    sps_ue(&b);                             /* size */
+    sps_ue(&b);
+    if (!sps_u(&b, 1))                      /* frame_mbs_only */
+        sps_u(&b, 1);
+    sps_u(&b, 1);
+    if (sps_u(&b, 1))                       /* cropping */
+        for (int i = 0; i < 4; i++)
+            sps_ue(&b);
+    if (!sps_u(&b, 1))                      /* VUI */
+        return 0;
+    if (sps_u(&b, 1) && sps_u(&b, 8) == 255)
+        sps_u(&b, 32);
+    if (sps_u(&b, 1))
+        sps_u(&b, 1);
+    if (sps_u(&b, 1)) {
+        sps_u(&b, 4);
+        if (sps_u(&b, 1))
+            sps_u(&b, 24);
+    }
+    if (sps_u(&b, 1)) {
+        sps_ue(&b);
+        sps_ue(&b);
+    }
+    if (!sps_u(&b, 1) || b.pos + 64 > b.end)
+        return 0;
+    sps_put32(&b, b.pos, 5005);
+    sps_put32(&b, b.pos + 32, 240000);
+    zeros = 0;
+    for (int i = 0; i < n; i++) {
+        if (zeros == 2 && raw[i] <= 3) {
+            out[w++] = 3;
+            zeros = 0;
+        }
+        out[w++] = raw[i];
+        zeros = raw[i] ? 0 : zeros + 1;
+    }
+    return w;
+}
+
+/* A PSP plays pictures at 24 a second only when num_units_in_tick is 5005, the value at the time
+   scale of UMD streams (240000). x264 writes 1001 and 48000, the same rate: with these a PSP
+   shows the film at 30 a second, ahead of its sound, and stops after a few minutes. */
+static int fix_timing(const job *j, const clip *c)
+{
+    char path[1200], part[1210];
+    static uint8_t in[1 << 16], sps[512], out[1024];
+    size_t got;
+    int nsps = -1, changed = 0;
+    uint32_t last = 0xFFFFFFFF;
+    FILE *f, *o;
+    clip_path(j, c, "video.264", path, sizeof(path));
+    snprintf(part, sizeof(part), "%s.part", path);
+    if ((f = fopen(path, "rb")) == NULL || (o = fopen(part, "wb")) == NULL)
+        die("cannot open", path);
+    while ((got = fread(in, 1, sizeof(in), f)) > 0)
+        for (size_t i = 0; i < got; i++) {
+            int ch = in[i];
+            if (nsps >= 0) {
+                /* inside an SPS: it ends at the next start code */
+                if (nsps == (int)sizeof(sps))
+                    die("an SPS is too long in", path);
+                sps[nsps++] = (uint8_t)ch;
+                last = last << 8 | (uint32_t)ch;
+                if ((last & 0xFFFFFF) == 1) {
+                    int n = nsps - 3, tail, w;
+                    while (n > 0 && sps[n - 1] == 0)
+                        n--;
+                    tail = nsps - n;
+                    if ((w = sps_set_timing(sps, n, out)) == 0)
+                        die("cannot set the timing of", path);
+                    changed |= w != n || memcmp(out, sps, (size_t)n) != 0;
+                    fwrite(out, 1, (size_t)w, o);
+                    fwrite(sps + n, 1, (size_t)tail, o);
+                    nsps = -1;
+                }
+                continue;
+            }
+            if ((last & 0xFFFFFF) == 1 && (ch & 0x1F) == 7) {
+                nsps = 0;
+                sps[nsps++] = (uint8_t)ch;
+            } else {
+                putc(ch, o);
+            }
+            last = last << 8 | (uint32_t)ch;
+        }
+    fclose(f);
+    if (fclose(o) != 0 || nsps >= 0)
+        die("cannot write", part);
+    if (changed)
+        finish_file(part, path);
+    else
+        remove(part);
+    return changed;
+}
+
 /* The largest access unit of an H.264 file with delimiters. */
 static uint32_t largest_picture(const char *path)
 {
@@ -978,6 +1133,8 @@ void clip_mux(job *j, clip *c)
 
     clip_path(j, c, "video.264", h264, sizeof(h264));
     clip_path(j, c, "clip.MPS", mps, sizeof(mps));
+    if (fix_timing(j, c))                   /* also a file that an earlier version left */
+        remove(mps);
     meta = scan_video(h264, &n);
     if (n != c->frames)
         die("the video does not have the clip's picture count:", h264);
