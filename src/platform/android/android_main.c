@@ -275,17 +275,9 @@ void plat_present(plat_frame *frame, const plat_present_info *info)
     }
     bits = (uint8_t *)b.bits;
     stride = (size_t)b.stride * 4;
-    for (int y = 0; y < b.height; y++) {
-        uint8_t *row = bits + y * stride;
-        if (y < box_y || y >= box_y + box_h) {
-            memset(row, 0, (size_t)b.width * 4);
-        } else {
-            memset(row, 0, (size_t)box_x * 4);
-            memset(row + (size_t)(box_x + box_w) * 4, 0, (size_t)(b.width - box_x - box_w) * 4);
-        }
-    }
     /* RGBA, as the window takes it (SOFT_RGBA) */
-    soft_compose(bits + (size_t)box_y * stride + (size_t)box_x * 4, box_w, box_h, (int)stride, frame, info);
+    soft_ui_box(box_x, box_y, box_w, box_h);
+    soft_compose(bits, b.width, b.height, (int)stride, frame, info);
     ANativeWindow_unlockAndPost(window);
 }
 
@@ -295,6 +287,15 @@ void plat_screen_size(int *w, int *h)
 {
     *w = box_w > 0 ? box_w : 960;
     *h = box_h > 0 ? box_h : 544;
+}
+
+/* The whole window: a 4:3 movie fills a 4:3 screen, although the menus are 16:9. */
+void plat_video_area(plat_rect *r)
+{
+    *r = (plat_rect){0, 0, 1, 1};
+    if (box_w > 0 && box_h > 0)
+        *r = (plat_rect){-(float)box_x / (float)box_w, -(float)box_y / (float)box_h, (float)buf_w / (float)box_w,
+                         (float)buf_h / (float)box_h};
 }
 
 /* No font rasterizer in the NDK: characters the 8x8 font lacks are left out. */

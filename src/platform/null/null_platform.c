@@ -288,6 +288,8 @@ void plat_screen_size(int *w, int *h)
     *h = 544;
 }
 
+void plat_video_area(plat_rect *r) { *r = (plat_rect){0, 0, 1, 1}; }
+
 /* ---- audio: a real-time consumer ---- */
 
 #define GRAIN 1024

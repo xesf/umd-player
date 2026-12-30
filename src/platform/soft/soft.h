@@ -30,6 +30,10 @@ struct plat_frame {
 /* Draws info's layers into out (BGRA, w x h). frame may be NULL: black behind the UI. */
 void soft_compose(uint8_t *out, int w, int h, int stride, plat_frame *frame, const plat_present_info *info);
 
+/* Where the app's 16:9 screen is in out, for windows of another shape: plat_rects count from
+   there, and video may go outside it. Without a call, or with w 0, the screen is all of out. */
+void soft_ui_box(int x, int y, int w, int h);
+
 /* Maps a window position to the app's 960x544 touch coordinates. */
 void soft_touch_point(int x, int y, int w, int h, int *tx, int *ty);
 

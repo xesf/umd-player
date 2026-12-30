@@ -6,6 +6,8 @@
      --size MB       size budget for the image (default 1800, a UMD)
      --kbps N        the film's video bit rate instead of the budget's
      --title "Name"  TITLE in PARAM.SFO (default: from the DVD's volume name)
+     --audio-langs es,en   the languages of the DVD's audio tracks, in order, when it does not name them
+     --sub-langs es,pt     the same for its subtitles
      --work DIR      work folder (default: <output>.work)
      --seconds N     convert only the first N seconds of each cell of the titles (for tests)
      --list          print the titles and stop
@@ -237,6 +239,10 @@ int main(int argc, char **argv)
             j.kbps = atoi(argv[++i]);
         else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc)
             j.name = argv[++i];
+        else if (strcmp(argv[i], "--audio-langs") == 0 && i + 1 < argc)
+            j.audio_langs = argv[++i];
+        else if (strcmp(argv[i], "--sub-langs") == 0 && i + 1 < argc)
+            j.sub_langs = argv[++i];
         else if (strcmp(argv[i], "--work") == 0 && i + 1 < argc)
             snprintf(j.work, sizeof(j.work), "%s", argv[++i]);
         else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc)

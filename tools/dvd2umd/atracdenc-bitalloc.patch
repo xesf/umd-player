@@ -1,0 +1,241 @@
+diff --git a/src/atrac/at3p/at3p_bitstream.cpp b/src/atrac/at3p/at3p_bitstream.cpp
+index 0b5e239..c92311e 100644
+--- a/src/atrac/at3p/at3p_bitstream.cpp
++++ b/src/atrac/at3p/at3p_bitstream.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "ff/atrac3plus_data.h"
+ 
++#include <cmath>
+ #include <iostream>
+ #include <limits>
+ #include <memory>
+@@ -98,21 +99,66 @@ uint32_t TDumper::GetConsumption() const noexcept
+         [](uint32_t acc, const std::pair<uint16_t, uint8_t>& x) noexcept -> uint32_t { return acc + x.second; });
+ }
+ 
++// The noise a quant unit may have, without the frame's offset. Part of it follows the unit's own
++// level (what is loud masks more), and the ear takes more noise at the top.
++static void SetNoiseBase(TSpecFrame* frame)
++{
++    const float follow = 0.6;
++
++    frame->NoiseBase.assign(frame->Chs.size(), std::vector<float>(32));
++    frame->Energy = frame->NoiseBase;
++
++    for (size_t ch = 0; ch < frame->Chs.size(); ch++) {
++        size_t line = 0;
++        for (size_t qu = 0; qu < 32; qu++) {
++            const auto& block = frame->Chs[ch].Sce.ScaledBlocks.at(qu);
++            const size_t n = TScaleTable::SpecsPerBlock[qu];
++            float sum = 0;
++            for (size_t i = 0; i < n; i++)
++                sum += block.Values[i] * block.Values[i];
++            const float energy = 10.0f * log10f(sum / n + 1e-9f) + 20.0f * log10f(TScaleTable::ScaleTable[block.ScaleFactorIndex]);
++            const float pos = (line + n / 2) / 1280.0f;
++            frame->Energy[ch][qu] = energy;
++            frame->NoiseBase[ch][qu] = follow * energy + 6.0f * pos * pos;
++            line += n;
++        }
++    }
++}
++
++// The shortest word length with a noise of at most maxNoise (dB). 0, no data, only for silence: a
++// unit that comes and goes is heard more than a coarse one, and Sony's encoder codes them all too.
++static uint8_t FindWordLen(float energy, uint8_t sfIdx, float maxNoise)
++{
++    if (energy < -150.0f)
++        return 0;
++    if (energy <= maxNoise)
++        return 1;
++    const float scale = 20.0f * log10f(TScaleTable::ScaleTable[sfIdx]);
++    for (uint8_t wl = 1; wl < 7; wl++)
++        if (scale + 20.0f * log10f(atrac3p_mant_tab[wl]) - 10.8f <= maxNoise)
++            return wl;
++    return 7;
++}
++
+ IBitStreamPartEncoder::EStatus TConfigure::Encode(void* frameData, TBitAllocHandler&)
+ {
+     TSpecFrame* frame = TSpecFrame::Cast(frameData);
+ 
++    if (frame->NoiseBase.empty())
++        SetNoiseBase(frame);
++
+     frame->WordLen.resize(frame->NumQuantUnits);
+ 
+     for (size_t i = 0; i < frame->WordLen.size(); i++) {
+-        static uint8_t allocTable[32] = {
+-            7, 7, 7, 7, 7, 7, 7, 7,
+-            7, 7, 7, 7, 7, 7, 7, 7,
+-            7, 6, 6, 6, 6, 6, 6, 6,
+-            6, 6, 5, 5, 4, 3, 2, 1
+-        };
+-        frame->WordLen[i].first = allocTable[i];
+-        frame->WordLen[i].second = allocTable[i];
++        uint8_t wl[2] = {0, 0};
++        for (size_t ch = 0; ch < frame->Chs.size(); ch++)
++            wl[ch] = FindWordLen(frame->Energy[ch][i], frame->Chs[ch].Sce.ScaledBlocks.at(i).ScaleFactorIndex,
++                frame->NoiseBase[ch][i] + frame->Offset);
++        // The last unit is always coded: decoders take the units after the last coded one as absent
++        if (i + 1 == frame->WordLen.size() && !wl[0])
++            wl[0] = 1;
++        frame->WordLen[i].first = wl[0];
++        frame->WordLen[i].second = frame->Chs.size() > 1 ? wl[1] : wl[0];
+     }
+ 
+     frame->SfIdx.resize(frame->NumQuantUnits);
+@@ -273,7 +319,8 @@ IBitStreamPartEncoder::EStatus TSfIdxEncoder::Encode(void* frameData, TBitAllocH
+ 
+ void TQuantUnitsEncoder::EncodeCodeTab(bool useFullTable, size_t channels,
+     size_t numQuantUnits, const std::vector<std::pair<uint8_t, uint8_t>>& specTabIdx,
+-    std::vector<std::pair<uint16_t, uint8_t>>& data)
++    std::vector<std::pair<uint16_t, uint8_t>>& data,
++    const std::vector<std::pair<uint8_t, uint8_t>>* wordLen)
+ {
+     data.emplace_back(useFullTable, 1); // use full table
+ 
+@@ -287,11 +334,16 @@ void TQuantUnitsEncoder::EncodeCodeTab(bool useFullTable, size_t channels,
+ 
+         if (ch == 0) {
+             for (size_t i = 0; i < numQuantUnits; i++) {
+-                data.emplace_back(specTabIdx[i].first, useFullTable + 2);
++                // units without a spectrum have no table
++                if (!wordLen || (*wordLen)[i].first)
++                    data.emplace_back(specTabIdx[i].first, useFullTable + 2);
+             }
+         } else {
+             for (size_t i = 0; i < numQuantUnits; i++) {
+-                data.emplace_back(specTabIdx[i].second, useFullTable + 2);
++                if (!wordLen || (*wordLen)[i].second)
++                    data.emplace_back(specTabIdx[i].second, useFullTable + 2);
++                else if ((*wordLen)[i].first)
++                    data.emplace_back(0, 1); // do not copy the first channel's spectrum
+             }
+         }
+     }
+@@ -414,6 +466,15 @@ IBitStreamPartEncoder::EStatus TQuantUnitsEncoder::Encode(void* frameData, TBitA
+                 specFrame->WordLen.at(qu).first :
+                 specFrame->WordLen.at(qu).second;
+ 
++            if (len == 0) {
++                if (ch == 0) {
++                    specFrame->SpecTabIdx[qu].first = 0;
++                } else {
++                    specFrame->SpecTabIdx[qu].second = 0;
++                }
++                continue;
++            }
++
+             size_t key = TUnit::MakeKey(ch, qu, len);
+ 
+             TUnit* unit;
+@@ -427,8 +488,12 @@ IBitStreamPartEncoder::EStatus TQuantUnitsEncoder::Encode(void* frameData, TBitA
+ 
+             const float* values = scaledBlocks.at(qu).Values.data();
+ 
+-            data.push_back(std::vector<std::pair<uint16_t, uint8_t>>());
+-            auto tabIdx = unit->GetOrCompute(values, data.back());
++            if (unit->FrameId != specFrame->Id) {
++                unit->BestTab = unit->GetOrCompute(values, unit->Data);
++                unit->FrameId = specFrame->Id;
++            }
++            data.push_back(unit->Data);
++            auto tabIdx = unit->BestTab;
+ 
+             if (ch == 0) {
+                 specFrame->SpecTabIdx[qu].first = tabIdx;
+@@ -448,7 +513,8 @@ IBitStreamPartEncoder::EStatus TQuantUnitsEncoder::Encode(void* frameData, TBitA
+ 
+     {
+         std::vector<std::pair<uint16_t, uint8_t>> tabIdxData;
+-        EncodeCodeTab(true, specFrame->Chs.size(), specFrame->NumQuantUnits, specFrame->SpecTabIdx, tabIdxData);
++        EncodeCodeTab(true, specFrame->Chs.size(), specFrame->NumQuantUnits, specFrame->SpecTabIdx, tabIdxData,
++            &specFrame->WordLen);
+         for (size_t i = 0; i < tabIdxData.size(); i++) {
+             Insert(tabIdxData[i].first, tabIdxData[i].second);
+         }
+@@ -632,6 +698,21 @@ IBitStreamPartEncoder::EStatus TTonalComponentEncoder::CheckFrameDone(TSpecFrame
+ {
+     uint32_t totalConsumption = BitsUsed + ba.GetCurGlobalConsumption();
+ 
++    if (totalConsumption > frame->SizeBits) {
++        frame->OffsetLo = frame->Offset + 1;
++    } else {
++        frame->OffsetHi = frame->Offset;
++    }
++    if (frame->OffsetLo < frame->OffsetHi) {
++        frame->Offset = frame->OffsetLo + (frame->OffsetHi - frame->OffsetLo) / 2;
++        return EStatus::Repeat;
++    }
++    if (frame->Offset != frame->OffsetHi && frame->OffsetLo == frame->OffsetHi) {
++        frame->Offset = frame->OffsetHi;
++        return EStatus::Repeat;
++    }
++
++    // Even the highest noise does not fit: fewer bands
+     if (totalConsumption > frame->SizeBits) {
+         if (frame->NumQuantUnits == 32) {
+             frame->NumQuantUnits = 28;
+@@ -711,7 +792,9 @@ void TAt3PBitStream::WriteFrame(int channels, const TAt3PGhaData* tonalBlock, co
+     // 2 - Nobody know
+     bitStream.Write(channels - 1, 2);
+ 
+-    const uint32_t initialNumQuantUnits = 32;
++    // Short frames keep 10 of the 16 subbands, up to 15 kHz at 48 kHz, as Sony's encoder does on UMD
++    // Video (688 and 512 bytes).
++    const uint32_t initialNumQuantUnits = FrameSz > 1024 ? 32 : 26;
+ 
+     TSpecFrame frame(FrameSzToAllocBits, initialNumQuantUnits, channels, tonalBlock, sces);
+ 
+diff --git a/src/atrac/at3p/at3p_bitstream_impl.h b/src/atrac/at3p/at3p_bitstream_impl.h
+index a73cc1a..b12561c 100644
+--- a/src/atrac/at3p/at3p_bitstream_impl.h
++++ b/src/atrac/at3p/at3p_bitstream_impl.h
+@@ -40,6 +40,8 @@ struct TSpecFrame {
+         , TonalBlock(tonalBlock)
+         , AllocatedBits(0)
+     {
++        static uint64_t lastId = 0;
++        Id = ++lastId;
+         Chs.reserve(channels);
+         for (size_t i = 0; i < channels; i++) {
+             Chs.emplace_back(TChannel(sces[i]));
+@@ -62,6 +64,15 @@ struct TSpecFrame {
+ 
+     std::vector<TChannel> Chs;
+     size_t AllocatedBits;
++
++    // Bit allocation: the noise each quant unit may have, in dB, is NoiseBase plus an offset that
++    // is the same for all. The search finds the lowest offset the frame has room for.
++    uint64_t Id;
++    std::vector<std::vector<float>> NoiseBase;  // [channel][quant unit]
++    std::vector<std::vector<float>> Energy;     // mean of a spectral line, dB
++    int OffsetLo = -100;
++    int OffsetHi = 120;
++    int Offset = 10;
+     static TSpecFrame* Cast(void* p) { return reinterpret_cast<TSpecFrame*>(p); }
+ };
+ 
+@@ -113,7 +124,8 @@ public:
+         std::vector<std::pair<uint16_t, uint8_t>>& data);
+     static void EncodeCodeTab(bool useFullTable, size_t channels,
+         size_t numQuantUnits, const std::vector<std::pair<uint8_t, uint8_t>>& specTabIdx,
+-        std::vector<std::pair<uint16_t, uint8_t>>& data);
++        std::vector<std::pair<uint16_t, uint8_t>>& data,
++        const std::vector<std::pair<uint8_t, uint8_t>>* wordLen = nullptr);
+ 
+ private:
+     class TUnit {
+@@ -123,6 +135,11 @@ private:
+         size_t GetOrCompute(const float* val, std::vector<std::pair<uint16_t, uint8_t>>& res);
+         const std::vector<int>& GetMantisas() const { return Mantisas; }
+ 
++        // The result for the frame FrameId, kept while the bit allocation tries word lengths
++        uint64_t FrameId = 0;
++        size_t BestTab = 0;
++        std::vector<std::pair<uint16_t, uint8_t>> Data;
++
+     private:
+         uint32_t Wordlen;
+         float Multiplier;

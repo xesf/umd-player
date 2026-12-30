@@ -29,7 +29,9 @@ const char *lang_name(const char *code)
         {"id", "Indonesian"}, {"ms", "Malay"}, {"tl", "Tagalog"}, {"km", "Khmer"}, {"lo", "Lao"},
         {"my", "Burmese"}, {"mn", "Mongolian"}, {"ka", "Georgian"}, {"hy", "Armenian"}, {"az", "Azerbaijani"},
         {"kk", "Kazakh"}, {"uz", "Uzbek"}, {"af", "Afrikaans"}, {"sw", "Swahili"}, {"zu", "Zulu"},
-        {"am", "Amharic"}, {"la", "Latin"}, {"yi", "Yiddish"}};
+        {"am", "Amharic"}, {"la", "Latin"}, {"yi", "Yiddish"},
+        {"iw", "Hebrew"}, {"in", "Indonesian"}, {"ji", "Yiddish"},      /* codes from before 1989, on DVDs */
+        {"xx", "Unknown"}, {"", "Unknown"}};
     static char other[3];
 
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)

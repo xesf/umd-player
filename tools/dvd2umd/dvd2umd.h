@@ -27,6 +27,7 @@ typedef struct job {
     int kbps;                       /* the film's video, 0: from the size budget */
     double seconds;                 /* convert only this much of each title cell, 0: all (for tests) */
     uint64_t size;                  /* the budget in MB */
+    const char *audio_langs, *sub_langs;    /* "es,en": the DVD's tracks in order, for a DVD that does not name them */
     umd_source src;
     iso_volume vol;
     dvd_nav *nav;

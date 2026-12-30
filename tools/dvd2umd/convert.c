@@ -408,6 +408,24 @@ uint32_t clip_audio_bytes(const clip *c)
    the test discs has sound. */
 static int track_count(const clip *c) { return c->naudio ? c->naudio : 1; }
 
+/* 1 when the frames hold the sound up to 15 kHz, as on the commercial discs: 26 quant units, whose
+   number less one is in the first byte. atracdenc by itself drops the high ones to make the
+   others fit, which leaves 4.5 kHz. */
+static int full_range(const char *path)
+{
+    uint8_t frame[AT3_FRAME];
+    uint32_t n = 0, full = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    while (fread(frame, 1, AT3_FRAME, f) == AT3_FRAME) {
+        n++;
+        full += (frame[0] & 0x1F) >= 24;
+    }
+    fclose(f);
+    return full * 10 >= n * 9;
+}
+
 void clip_audio_encode(job *j, clip *c)
 {
     for (int t = 0; t < track_count(c); t++) {
@@ -483,6 +501,8 @@ void clip_audio_encode(job *j, clip *c)
             die("atracdenc did not write 688-byte frames:", at3part);
         if (file_size(at3part) / AT3_FRAME < clip_samples(c) / AT3_SAMPLES + AT3_SKIP)
             die("the sound is shorter than the pictures:", at3part);
+        if (sound && !full_range(at3part))
+            die("atracdenc left out the high tones; it needs tools/dvd2umd/atracdenc-bitalloc.patch", NULL);
         finish_file(at3part, at3);
         remove(wav);
     }
@@ -1197,7 +1217,7 @@ static int write_pack(void *user, const uint8_t *pack)
 
 static void set_lang(umdv_stream *s, const char *lang)
 {
-    char l0 = lang[0] ? lang[0] : 'e', l1 = lang[0] ? lang[1] : 'n';
+    char l0 = lang[0] ? lang[0] : 'x', l1 = lang[0] ? lang[1] : 'x';    /* the DVD does not say */
     s->attr[0] = 0xF0;
     s->attr[2] = (uint8_t)l0;
     s->attr[3] = (uint8_t)l1;

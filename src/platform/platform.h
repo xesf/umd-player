@@ -180,6 +180,10 @@ void plat_present(plat_frame *frame, const plat_present_info *info);
 /* Screen size in pixels, for aspect ratio decisions (960x544 on the Vita). */
 void plat_screen_size(int *w, int *h);
 
+/* Where a movie may be shown, in the units of plat_rect: 0, 0, 1, 1 is the app's 16:9 screen, and
+   a window of another shape has room above and below it, or at its sides. */
+void plat_video_area(plat_rect *r);
+
 /* CPU access to a decoded frame's pixels (32-bit, alpha in the 4th byte), for border detection.
    Returns 0 with the top-left pixel of the picture; call plat_frame_unlock after. */
 int plat_frame_lock(plat_frame *f, const uint8_t **pixels, int *stride);

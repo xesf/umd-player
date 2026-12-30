@@ -367,6 +367,8 @@ void plat_screen_size(int *w, int *h)
     *h = (int)content_view.bounds.size.height;
 }
 
+void plat_video_area(plat_rect *r) { *r = (plat_rect){0, 0, 1, 1}; }
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {

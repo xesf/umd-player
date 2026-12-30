@@ -4,6 +4,7 @@
 #include "../../core/deint.h"
 
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,13 +12,30 @@ typedef struct box {
     int x0, y0, x1, y1;            /* pixels in the output, x1 and y1 exclusive */
 } box;
 
+static int ui_x, ui_y, ui_w, ui_h;
+
+void soft_ui_box(int x, int y, int w, int h)
+{
+    ui_x = x;
+    ui_y = y;
+    ui_w = w;
+    ui_h = h;
+}
+
 static box to_box(plat_rect r, int w, int h)
 {
     box b;
-    b.x0 = (int)(r.x * w + 0.5f);
-    b.y0 = (int)(r.y * h + 0.5f);
-    b.x1 = (int)((r.x + r.w) * w + 0.5f);
-    b.y1 = (int)((r.y + r.h) * h + 0.5f);
+    int x = 0, y = 0;
+    if (ui_w > 0 && ui_h > 0) {
+        x = ui_x;
+        y = ui_y;
+        w = ui_w;
+        h = ui_h;
+    }
+    b.x0 = (int)floorf((float)x + r.x * (float)w + 0.5f);
+    b.y0 = (int)floorf((float)y + r.y * (float)h + 0.5f);
+    b.x1 = (int)floorf((float)x + (r.x + r.w) * (float)w + 0.5f);
+    b.y1 = (int)floorf((float)y + (r.y + r.h) * (float)h + 0.5f);
     return b;
 }
 
@@ -260,7 +278,7 @@ void soft_compose(uint8_t *out, int w, int h, int stride, plat_frame *frame, con
             int vx0 = v.x0 < 0 ? 0 : v.x0, vx1 = v.x1 > w ? w : v.x1;
             for (int y = v.y0 < 0 ? 0 : v.y0; y < v.y1 && y < h && vx1 > vx0; y++) {
                 uint8_t *row = out + y * stride;
-                if ((int)((long)y * 544 / h) % 2 == 0)
+                if ((int)((long)y * 544 / (ui_h > 0 ? ui_h : h)) % 2 == 0)
                     continue;
                 for (int x = vx0 * 4; x < vx1 * 4; x++)
                     if ((x & 3) != 3)
@@ -272,7 +290,7 @@ void soft_compose(uint8_t *out, int w, int h, int stride, plat_frame *frame, con
                       to_box(info->overlay_dst, w, h));
     }
     if (info->ui_rgba) {
-        box all = {0, 0, w, h};
+        box all = to_box((plat_rect){0, 0, 1, 1}, w, h);
         draw_rgba(out, w, h, stride, info->ui_rgba, info->ui_w, info->ui_h, info->ui_stride, all);
     }
     /* For testing without a screen: UMD_SNAPSHOT=file.ppm saves the picture presented after

@@ -187,6 +187,17 @@ static void stream_lang(job *j, int vts, int subs, int i, char lang[3])
     iso_entry e;
     const uint8_t *a;
     lang[0] = 0;
+    {
+        const char *list = subs ? j->sub_langs : j->audio_langs;      /* the user's list wins */
+        for (int k = 0; list && k < i && list; k++)
+            list = (list = strchr(list, ',')) != NULL ? list + 1 : NULL;
+        if (list && list[0] >= 'a' && list[0] <= 'z' && list[1] >= 'a' && list[1] <= 'z') {
+            lang[0] = list[0];
+            lang[1] = list[1];
+            lang[2] = 0;
+            return;
+        }
+    }
     if (have != vts) {
         snprintf(path, sizeof(path), "VIDEO_TS/VTS_%02d_0.IFO", vts);
         if (iso_find(&j->vol, path, &e) < 0 || iso_read(&j->vol, &e, 0, b, sizeof(b)) != (int64_t)sizeof(b))

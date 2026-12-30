@@ -383,6 +383,8 @@ void plat_screen_size(int *w, int *h)
     *h = win_h;
 }
 
+void plat_video_area(plat_rect *r) { *r = (plat_rect){0, 0, 1, 1}; }
+
 static int open_window(void)
 {
     XSetWindowAttributes attrs;

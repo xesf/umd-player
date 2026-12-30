@@ -1524,16 +1524,18 @@ static void detect_borders(player *p)
 static void present(player *p)
 {
     screen_geom g;
-    int sw, sh;
+    plat_rect area;
+    int sw, sh, menus = p->layer || p->menu_short;
 
     if (!p->shown || p->hold)
         return;
     plat_screen_size(&sw, &sh);
+    plat_video_area(&area);
     /* Disc menus are drawn for the whole 16:9 frame: while they show, and for the short titles
        of a disc's menus (logos, warnings, menu videos), the picture is Fit, so it never
        switches mode as menus come and go. */
-    screen_layout(p->layer || p->menu_short ? SCREEN_FIT : p->mode, p->present.video_w, p->present.video_h, p->sps.sar_w, p->sps.sar_h,
-                  p->have_active ? &p->active : NULL, (float)sw / (float)sh, &g);
+    screen_layout(menus ? SCREEN_FIT : p->mode, p->present.video_w, p->present.video_h, p->sps.sar_w, p->sps.sar_h,
+                  p->have_active ? &p->active : NULL, (float)sw / (float)sh, menus ? NULL : &area, &g);
     p->present.src_x = g.src_x;
     p->present.src_y = g.src_y;
     p->present.src_w = g.src_w;

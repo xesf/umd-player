@@ -160,6 +160,9 @@ struct dvdplay {
     uint64_t *cell_start;       /* title time of each cell, 90 kHz */
     uint64_t length;
     char key[128], name[64];
+    crop_rect active;           /* the picture inside black borders found so far; w 0 for none */
+    uint64_t looked_us;
+    const plat_frame *looked_at;
     int sar_w, sar_h;
 
     plat_mutex *lock;
@@ -1457,14 +1460,55 @@ static int update_osd(dvdplay *p)
     return 1;
 }
 
+/* Looks for black borders in the picture shown, once a second: the area only grows, so a dark
+   scene does not zoom in further. */
+static void detect_borders(dvdplay *p)
+{
+    const uint8_t *pixels;
+    int stride;
+    crop_rect r;
+    if (p->mode != SCREEN_ZOOM || p->shown == p->looked_at || plat_time_us() - p->looked_us < 1000000)
+        return;
+    p->looked_us = plat_time_us();
+    p->looked_at = p->shown;
+    if (plat_frame_lock(p->shown, &pixels, &stride) < 0)
+        return;
+    if (crop_detect(pixels, p->video_w, p->video_h, stride, &r) == 0) {
+        if (p->active.w == 0) {
+            p->active = r;
+        } else {
+            int x1 = p->active.x + p->active.w, y1 = p->active.y + p->active.h;
+            x1 = r.x + r.w > x1 ? r.x + r.w : x1;
+            y1 = r.y + r.h > y1 ? r.y + r.h : y1;
+            p->active.x = r.x < p->active.x ? r.x : p->active.x;
+            p->active.y = r.y < p->active.y ? r.y : p->active.y;
+            p->active.w = x1 - p->active.x;
+            p->active.h = y1 - p->active.y;
+        }
+    }
+    plat_frame_unlock(p->shown);
+}
+
+/* The picture inside its black borders, or NULL for all of it: in a menu, and while the area is
+   too small to be a film's, as with titles on black. */
+static const crop_rect *picture_area(const dvdplay *p)
+{
+    if ((p->nav && p->np.domain != NAV_VTST) || p->active.w * 10 < p->video_w * 7 || p->active.h * 2 < p->video_h)
+        return NULL;
+    return &p->active;
+}
+
 static void present(dvdplay *p)
 {
     screen_geom g;
-    int sw, sh;
+    plat_rect area;
+    int sw, sh, menu = p->nav && p->np.domain != NAV_VTST;
     if (!p->shown)
         return;
     plat_screen_size(&sw, &sh);
-    screen_layout(p->mode, p->video_w, p->video_h, p->sar_w, p->sar_h, NULL, (float)sw / (float)sh, &g);
+    plat_video_area(&area);
+    detect_borders(p);
+    screen_layout(p->mode, p->video_w, p->video_h, p->sar_w, p->sar_h, picture_area(p), (float)sw / (float)sh, menu ? NULL : &area, &g);
     p->present.video_w = p->video_w;
     p->present.video_h = p->video_h;
     p->present.src_x = g.src_x;
@@ -1646,6 +1690,7 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     for (int c = 0; c < p->t->ncells; c++)
         p->cell_start[c + 1] = p->cell_start[c] + (uint64_t)p->t->cells[c].ms * 90;
     p->length = p->cell_start[p->t->ncells];
+    memset(&p->active, 0, sizeof(p->active));
     p->video_w = p->vts->width;
     p->video_h = p->vts->height;
     p->sar_w = (p->vts->wide ? 16 : 4) * p->video_h;
@@ -1858,6 +1903,7 @@ static int nav_next(dvdplay *p)
         plat_log(", angle %d of %d\n", np->angle, np->angles);
     if (np->uops)
         plat_log("dvd: the disc prohibits operations %08x here\n", (unsigned)np->uops);
+    memset(&p->active, 0, sizeof(p->active));
     p->video_w = np->width;
     p->video_h = np->height;
     p->sar_w = (np->wide ? 16 : 4) * np->height;

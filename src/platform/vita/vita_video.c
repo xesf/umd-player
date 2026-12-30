@@ -561,6 +561,8 @@ void plat_screen_size(int *w, int *h)
     *h = SCREEN_H;
 }
 
+void plat_video_area(plat_rect *r) { *r = (plat_rect){0, 0, 1, 1}; }
+
 /* Frames live in uncached video memory: reads are slow, so callers sample sparsely. */
 int plat_frame_lock(plat_frame *f, const uint8_t **pixels, int *stride)
 {

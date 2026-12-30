@@ -23,13 +23,15 @@ typedef enum screen_mode {
 typedef struct screen_geom {
     int src_x, src_y, src_w, src_h;   /* video pixels shown */
     plat_rect dst;                    /* where on screen, normalized */
+    plat_rect area;                   /* the part of the screen the picture may use */
 } screen_geom;
 
 const char *screen_mode_name(screen_mode m);
 
-/* active is the detected picture area, or NULL to use the whole frame. */
+/* active is the detected picture area, or NULL to use the whole frame. screen_aspect is the app's
+   screen; area, or NULL for that screen, is where the picture may go (plat_video_area). */
 void screen_layout(screen_mode m, int video_w, int video_h, int sar_w, int sar_h, const crop_rect *active,
-                   float screen_aspect, screen_geom *out);
+                   float screen_aspect, const plat_rect *area, screen_geom *out);
 
 /* Maps a rectangle in video pixels to the screen, moved inside the screen if it would be cut,
    so subtitles in a cropped border stay visible. */

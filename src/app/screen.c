@@ -36,9 +36,12 @@ static void place(int x, int y, int w, int h, float pixel_aspect, float screen_a
 }
 
 void screen_layout(screen_mode m, int video_w, int video_h, int sar_w, int sar_h, const crop_rect *active,
-                   float screen_aspect, screen_geom *out)
+                   float screen_aspect, const plat_rect *area, screen_geom *out)
 {
     float pixel_aspect = sar_w > 0 && sar_h > 0 ? (float)sar_w / (float)sar_h : 1.0f;
+
+    out->area = area ? *area : (plat_rect){0, 0, 1, 1};
+    screen_aspect *= out->area.w / out->area.h;
 
     switch (m) {
     case SCREEN_ZOOM:
@@ -63,6 +66,10 @@ void screen_layout(screen_mode m, int video_w, int video_h, int sar_w, int sar_h
         place(0, 0, video_w, video_h, pixel_aspect, screen_aspect, 0, out);
         break;
     }
+    out->dst.x = out->area.x + out->dst.x * out->area.w;
+    out->dst.y = out->area.y + out->dst.y * out->area.h;
+    out->dst.w *= out->area.w;
+    out->dst.h *= out->area.h;
 }
 
 plat_rect screen_map(const screen_geom *g, int x, int y, int w, int h)
@@ -70,13 +77,13 @@ plat_rect screen_map(const screen_geom *g, int x, int y, int w, int h)
     float sx = g->dst.w / g->src_w, sy = g->dst.h / g->src_h;
     plat_rect r = {g->dst.x + (x - g->src_x) * sx, g->dst.y + (y - g->src_y) * sy, w * sx, h * sy};
 
-    if (r.x + r.w > 1)
-        r.x = 1 - r.w;
-    if (r.y + r.h > 1)
-        r.y = 1 - r.h;
-    if (r.x < 0)
-        r.x = 0;
-    if (r.y < 0)
-        r.y = 0;
+    if (r.x + r.w > g->area.x + g->area.w)
+        r.x = g->area.x + g->area.w - r.w;
+    if (r.y + r.h > g->area.y + g->area.h)
+        r.y = g->area.y + g->area.h - r.h;
+    if (r.x < g->area.x)
+        r.x = g->area.x;
+    if (r.y < g->area.y)
+        r.y = g->area.y;
     return r;
 }
