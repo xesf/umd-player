@@ -1,5 +1,49 @@
 #include "screen.h"
 
+#include <string.h>
+
+int ui_height(void)
+{
+    plat_rect r;
+    int h;
+
+    plat_video_area(&r);
+    h = (int)(r.h * UI_BASE_H + 0.5f) & ~1;
+    return h < UI_BASE_H ? UI_BASE_H : h > UI_MAX_H ? UI_MAX_H : h;
+}
+
+int ui_touch(int *x, int *y, int h)
+{
+    int down = plat_touch(x, y);
+
+    if (down) {
+        *y += (h - UI_BASE_H) / 2;
+        *x = *x < 0 ? 0 : *x > 959 ? 959 : *x;
+        *y = *y < 0 ? 0 : *y > h - 1 ? h - 1 : *y;
+    }
+    return down;
+}
+
+#define STRIP_ROWS 62             /* the film strip and the line under it */
+
+void ui_strips(uint8_t *dst, int h, const uint8_t *src)
+{
+    int off = (h - UI_BASE_H) / 2;
+
+    for (int y = 0; y < h; y++) {
+        int from = y - off;
+        if (y < STRIP_ROWS)
+            from = y;
+        else if (y >= h - STRIP_ROWS)
+            from = y - (h - UI_BASE_H);
+        else if (from < STRIP_ROWS)
+            from = STRIP_ROWS + (y & 1);                        /* two rows: the picture is dithered */
+        else if (from >= UI_BASE_H - STRIP_ROWS)
+            from = UI_BASE_H - STRIP_ROWS - 2 + (y & 1);
+        memcpy(dst + (size_t)y * 960 * 4, src + (size_t)from * 960 * 4, 960 * 4);
+    }
+}
+
 const char *screen_mode_name(screen_mode m)
 {
     static const char *names[SCREEN_MODES] = {"Fit", "Zoom", "Fill", "Stretch"};

@@ -29,14 +29,15 @@
 #include "version.h"
 
 #define UI_W           960
-#define UI_H           544
+#define UI_H           (l->ui.h)       /* 544, or more in a window taller than 16:9: ui_height */
+#define UI_OFF         ((UI_H - UI_BASE_H) / 2)
 #define ICON_W         144             /* ICON0.PNG and ICON1.PMF size on every disc */
 #define ICON_H         80
 /* The selected disc's icon, drawn at twice the size where the PSP draws it, so it covers the
    place PIC1 backgrounds leave for it (144x80 at 0,106 on the PSP's 480x272 screen); the
    panel goes beside it. */
 #define BIG_X          2
-#define BIG_Y          212
+#define BIG_Y          (212 + UI_OFF)
 #define BIG_R          16              /* corner radius of the selected icon */
 #define PANEL_GAP      24
 #define PANEL_X        (BIG_X + 2 * ICON_W + PANEL_GAP)
@@ -840,16 +841,16 @@ static uint8_t *make_background(const uint8_t *png, uint32_t size)
 
     if (!pic)
         return NULL;
-    if ((bg = malloc(UI_W * UI_H * 4)) != NULL) {
+    if ((bg = malloc(UI_W * UI_BASE_H * 4)) != NULL) {
         c.rgba = bg;
         c.w = UI_W;
-        c.h = UI_H;
+        c.h = UI_BASE_H;
         c.stride = UI_W * 4;
-        canvas_rect(&c, 0, 0, UI_W, UI_H, RGBA(0, 0, 0, 255));
-        canvas_blit(&c, pic, w, h, w * 4, 0, 0, UI_W, UI_H);
-        for (int i = 0; i < UI_W * UI_H; i++)
+        canvas_rect(&c, 0, 0, UI_W, UI_BASE_H, RGBA(0, 0, 0, 255));
+        canvas_blit(&c, pic, w, h, w * 4, 0, 0, UI_W, UI_BASE_H);
+        for (int i = 0; i < UI_W * UI_BASE_H; i++)
             bg[i * 4 + 3] = 255;
-        canvas_darken(&c, 0, 0, UI_W, UI_H, 215);
+        canvas_darken(&c, 0, 0, UI_W, UI_BASE_H, 215);
     }
     free(pic);
     return bg;
@@ -1303,13 +1304,71 @@ static int load_media(library *l)
 
 /* ---- drawing ---- */
 
+/* A disc's 16:9 picture on a taller canvas: whole, in the middle, where its art leaves room for
+   the icon, and fading at its top and bottom into a blurred copy that covers the canvas. */
+#define BLUR_W 32
+#define BLUR_H 18
+#define FADE   56
+
+static void tall_background(library *l, const uint8_t *bg)
+{
+    static float small[BLUR_H][BLUR_W][3];
+    int bw = UI_W / BLUR_W, bh = UI_BASE_H / BLUR_H;
+    float zoom = (float)UI_BASE_H / (float)UI_H;       /* the copy's rows and columns per canvas pixel */
+
+    for (int y = 0; y < BLUR_H; y++)
+        for (int x = 0; x < BLUR_W; x++) {
+            int sum[3] = {0, 0, 0}, n = 0;
+            for (int v = 0; v < bh; v += 2)
+                for (int u = 0; u < bw; u += 2, n++)
+                    for (int k = 0; k < 3; k++)
+                        sum[k] += bg[((size_t)(y * bh + v) * UI_W + (size_t)(x * bw + u)) * 4 + k];
+            for (int k = 0; k < 3; k++)
+                small[y][x][k] = (float)sum[k] / (float)n * 0.5f;   /* darker: the name and the hints go on it */
+        }
+    for (int y = 0; y < UI_H; y++) {
+        uint8_t *o = l->ui.rgba + (size_t)y * UI_W * 4;
+        int from = y - UI_OFF, edge = from < UI_BASE_H - 1 - from ? from : UI_BASE_H - 1 - from;
+        const uint8_t *in = edge >= 0 ? bg + (size_t)from * UI_W * 4 : NULL;
+        float keep = edge < 0 ? 0 : edge >= FADE ? 1 : (float)edge / FADE;
+        float fy = (float)y * zoom / (float)bh - 0.5f, wy;
+        int y0;
+        if (keep >= 1) {
+            memcpy(o, in, UI_W * 4);
+            continue;
+        }
+        fy = fy < 0 ? 0 : fy > BLUR_H - 1.001f ? BLUR_H - 1.001f : fy;
+        y0 = (int)fy;
+        wy = fy - (float)y0;
+        for (int x = 0; x < UI_W; x++, o += 4) {
+            float fx = (UI_W / 2 + (float)(x - UI_W / 2) * zoom) / (float)bw - 0.5f, wx;
+            int x0;
+            fx = fx < 0 ? 0 : fx > BLUR_W - 1.001f ? BLUR_W - 1.001f : fx;
+            x0 = (int)fx;
+            wx = fx - (float)x0;
+            for (int k = 0; k < 3; k++) {
+                float a = small[y0][x0][k] * (1 - wx) + small[y0][x0 + 1][k] * wx;
+                float b = small[y0 + 1][x0][k] * (1 - wx) + small[y0 + 1][x0 + 1][k] * wx;
+                float c = a * (1 - wy) + b * wy;
+                o[k] = (uint8_t)(in ? c + ((float)in[x * 4 + k] - c) * keep : c);
+            }
+            o[3] = 255;
+        }
+    }
+}
+
 /* The disc's PIC1, or the app's backdrop for discs without one. */
 static void draw_background(library *l)
 {
     const uint8_t *bg = l->bg ? l->bg : backdrop_rgba();
 
     if (bg) {
-        memcpy(l->ui.rgba, bg, UI_W * UI_H * 4);
+        if (UI_H == UI_BASE_H)
+            memcpy(l->ui.rgba, bg, UI_W * UI_BASE_H * 4);
+        else if (l->bg)
+            tall_background(l, bg);
+        else
+            ui_strips(l->ui.rgba, UI_H, bg);
         return;
     }
     for (int y = 0; y < UI_H; y++)
@@ -1329,11 +1388,12 @@ static void fill_icon_corners(library *l)
     for (int yy = 0; yy < h; yy++) {
         int in = canvas_round_inset(BIG_R, h, yy);
         int src = yy < h / 2 ? BIG_Y - 1 - yy : BIG_Y + h + (h - 1 - yy);
-        if (!in || src < 0 || src >= UI_H)
+        const uint8_t *row = UI_OFF ? l->ui.rgba + (size_t)src * UI_W * 4 : bg + (size_t)src * UI_W * 4;
+        if (!in)
             continue;
         for (int side = 0; side < 2; side++) {
             int x = side ? BIG_X + 2 * ICON_W - in : BIG_X;
-            memcpy(l->ui.rgba + ((size_t)(BIG_Y + yy) * UI_W + x) * 4, bg + ((size_t)src * UI_W + x) * 4, (size_t)in * 4);
+            memcpy(l->ui.rgba + ((size_t)(BIG_Y + yy) * UI_W + x) * 4, row + (size_t)x * 4, (size_t)in * 4);
         }
     }
 }
@@ -1624,6 +1684,17 @@ static void add_sprite(library *l, const uint8_t *rgba, int w, int h, uint32_t i
         s->color[k] = 1;
 }
 
+/* The k-th disc after the selected one (before it, if negative): 1 if it is on screen, with its
+   top. One above and two below, and one more of each on a 4:3 screen, clear of the app's name. */
+#define NEAR 3
+static int near_disc(const library *l, int k, int *y)
+{
+    int i = l->sel + k;
+
+    *y = k < 0 ? BIG_Y - 100 + (k + 1) * 90 : BIG_Y + 2 * ICON_H + 20 + (k - 1) * 90;
+    return k != 0 && i >= 0 && i < l->count && *y < UI_H && *y >= (l->bg && l->trail_n == 0 ? 60 : 108);
+}
+
 static void add_icon(library *l, lib_disc *d, int x, int y, int w, int h)
 {
     static uint32_t backdrop_id;
@@ -1705,10 +1776,10 @@ static void draw_ui_sprites(library *l)
         add_sprite(l, l->pic0, l->pic0_w, l->pic0_h, l->pic0_id, UI_W - 2 * l->pic0_w - 10, (UI_H - 2 * l->pic0_h) / 2,
                    2 * l->pic0_w, 2 * l->pic0_h);
     }
-    for (int k = -1; k <= 2; k++) {
-        int i = l->sel + k, y = k < 0 ? BIG_Y - 100 : BIG_Y + 2 * ICON_H + 20 + (k - 1) * 90;
-        if (k != 0 && i >= 0 && i < l->count)
-            add_icon(l, &l->discs[i], SMALL_X, y, ICON_W, ICON_H);
+    for (int k = -NEAR; k <= NEAR; k++) {
+        int y;
+        if (near_disc(l, k, &y))
+            add_icon(l, &l->discs[l->sel + k], SMALL_X, y, ICON_W, ICON_H);
     }
     if (!l->icon || !l->shown)
         add_icon(l, &l->discs[l->sel], BIG_X, BIG_Y, 2 * ICON_W, 2 * ICON_H);
@@ -1768,13 +1839,13 @@ static void draw_ui(library *l)
         canvas_blit(c, l->pic0, l->pic0_w, l->pic0_h, l->pic0_w * 4, UI_W - 2 * l->pic0_w - 10,
                     (UI_H - 2 * l->pic0_h) / 2, 2 * l->pic0_w, 2 * l->pic0_h);
 
-    /* Neighbours: icons only, one above and two below. */
-    for (int k = -1; k <= 2; k++) {
-        int i = l->sel + k, y = k < 0 ? BIG_Y - 100 : BIG_Y + 2 * ICON_H + 20 + (k - 1) * 90;
+    /* Neighbours: icons only. */
+    for (int k = -NEAR; k <= NEAR; k++) {
         const lib_disc *d;
-        if (k == 0 || i < 0 || i >= l->count)
+        int y;
+        if (!near_disc(l, k, &y))
             continue;
-        d = &l->discs[i];
+        d = &l->discs[l->sel + k];
         if (d->icon0)
             canvas_blit(c, d->icon0, d->icon_w, d->icon_h, d->icon_w * 4, SMALL_X, y, ICON_W, ICON_H);
         else
@@ -2180,9 +2251,9 @@ library *library_open(const char *dir)
     l->lock = plat_mutex_create();
     l->at3p = malloc(at3p_decoder_size());
     l->ui.w = UI_W;
-    l->ui.h = UI_H;
+    l->ui.h = ui_height();
     l->ui.stride = UI_W * 4;
-    l->ui.rgba = malloc(UI_W * UI_H * 4);
+    l->ui.rgba = malloc(UI_W * UI_MAX_H * 4);
     l->cache_lock = plat_mutex_create();
     l->cache_cond = plat_cond_create();
     for (int i = 0; i < CACHE_N; i++)
@@ -2197,7 +2268,7 @@ library *library_open(const char *dir)
     l->ui_dirty = 1;
     l->info.video_w = ICON_W;
     l->info.video_h = ICON_H;
-    l->info.dst = (plat_rect){(float)BIG_X / UI_W, (float)BIG_Y / UI_H, 2.0f * ICON_W / UI_W, 2.0f * ICON_H / UI_H};
+    l->info.dst = (plat_rect){(float)BIG_X / UI_W, (float)(BIG_Y - UI_OFF) / UI_BASE_H, 2.0f * ICON_W / UI_W, 2.0f * ICON_H / UI_BASE_H};
     l->worker = plat_thread_start(worker_main, l, "library");
     start_scan(l);
     return l;
@@ -2210,10 +2281,10 @@ static void draw_loading(library *l)
     const uint8_t *bg = backdrop_rgba();
     const char *title = "Reading your movies";
     char line[64], name[128];
-    int bw = 400, bx = (UI_W - bw) / 2, y = 220;
+    int bw = 400, bx = (UI_W - bw) / 2, y = 220 + UI_OFF;
 
     if (bg)
-        memcpy(c->rgba, bg, UI_W * UI_H * 4);
+        ui_strips(c->rgba, UI_H, bg);
     else
         canvas_rect(c, 0, 0, UI_W, UI_H, RGBA(12, 22, 52, 255));
     draw_app_name(c, 72);   /* below the film strip */
@@ -2267,10 +2338,10 @@ static void draw_empty(library *l)
     canvas *c = &l->ui;
     const char *title = "No movies found";
     const uint8_t *bg = backdrop_rgba();
-    int y = 150;
+    int y = 150 + UI_OFF;
 
     if (bg)
-        memcpy(c->rgba, bg, UI_W * UI_H * 4);
+        ui_strips(c->rgba, UI_H, bg);
     else
         canvas_rect(c, 0, 0, UI_W, UI_H, RGBA(12, 22, 52, 255));
     draw_app_name(c, 72);   /* below the film strip */
@@ -2312,7 +2383,7 @@ static void draw_empty(library *l)
 /* A tap anywhere on the empty library looks again, as ✕ does: a phone may have no buttons. */
 static int empty_tapped(library *l)
 {
-    int x, y, down = plat_touch_inside(&x, &y), tapped = !down && l->touch_down;
+    int x, y, down = ui_touch(&x, &y, UI_H), tapped = !down && l->touch_down;
     l->touch_down = down;
     return tapped;
 }
@@ -2321,7 +2392,7 @@ static int empty_tapped(library *l)
    DRAG_STEP; a tap on the selected disc plays it, and a tap on one above or below selects it. */
 static uint32_t touch_buttons(library *l)
 {
-    int x, y, down = plat_touch_inside(&x, &y);
+    int x, y, down = ui_touch(&x, &y, UI_H);
     uint32_t b = 0;
 
     if (down && !l->touch_down) {
@@ -2385,13 +2456,11 @@ static uint32_t touch_buttons(library *l)
         return PLAT_BTN_CROSS;
     if (x < SMALL_X - 16 || x >= SMALL_X + ICON_W + 16)
         return 0;
-    if (y >= BIG_Y - 100 && y < BIG_Y - 100 + ICON_H)
-        return PLAT_BTN_UP;
-    for (int k = 1; k <= 2; k++) {               /* the discs below, as draw_ui places them */
-        int top = BIG_Y + 2 * ICON_H + 20 + (k - 1) * 90;
-        if (y >= top && y < top + ICON_H && l->sel + k < l->count) {
-            l->sel += k - 1;                     /* the Down below makes it k */
-            return PLAT_BTN_DOWN;
+    for (int k = -NEAR; k <= NEAR; k++) {        /* the other discs, as draw_ui places them */
+        int top;
+        if (near_disc(l, k, &top) && y >= top && y < top + ICON_H) {
+            l->sel += k < 0 ? k + 1 : k - 1;     /* the Up or Down below makes it k */
+            return k < 0 ? PLAT_BTN_UP : PLAT_BTN_DOWN;
         }
     }
     return 0;
@@ -2608,6 +2677,12 @@ int library_update(library *l, uint32_t pressed)
 
     if (plat_keyboard_ui() != l->keys_shown) {   /* keys or a gamepad: redraw the hints */
         l->keys_shown = plat_keyboard_ui();
+        l->ui_dirty = 1;
+    }
+
+    if (l->ui.h != ui_height()) {     /* the window changed shape */
+        l->ui.h = ui_height();
+        l->touch_down = 0;
         l->ui_dirty = 1;
     }
 

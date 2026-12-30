@@ -46,7 +46,6 @@
 #define VIDEO_W       720
 #define VIDEO_H       480
 #define UI_W          960                /* the UI layer is drawn at Vita screen size */
-#define UI_H          544
 #define TOAST_US      2500000
 #define SCRUB_DELAY   400000             /* us left or right is held before scrubbing starts */
 #define DETECT_US     5000000            /* border detection interval */
@@ -1457,6 +1456,11 @@ static int update_osd(player *p)
         return changed;
     }
 
+    if (p->ui.h != ui_height()) {     /* the window changed shape */
+        p->ui.h = ui_height();
+        p->osd_valid = 0;
+        p->osd_shown_id = 0;
+    }
     build_osd(p, &v);
     {
         int from, to, vis = osd_visible(&v);
@@ -2080,7 +2084,7 @@ static void touch_menu(player *p, int x, int y)
     int dir, hit;
 
     build_osd(p, &v);
-    hit = osd_menu_hit(&v, UI_W, UI_H, x, y, &dir);
+    hit = osd_menu_hit(&v, UI_W, p->ui.h, x, y, &dir);
     if (hit >= 0) {
         if (p->menu_picture)
             p->menu_pic_row = hit;
@@ -2099,11 +2103,11 @@ static void touch_menu(player *p, int x, int y)
 
 static void touch_input(player *p)
 {
-    int x, y, down = plat_touch_inside(&x, &y), top, x0, x1, track;
+    int x, y, down = ui_touch(&x, &y, p->ui.h), top, x0, x1, track;
     uint64_t t = plat_time_us(), len = p->title->end_pts - p->title->start_pts;
     int bar_visible = p->menu_open || t < p->bar_until;
 
-    osd_bar_area(UI_W, UI_H, &top, &x0, &x1);
+    osd_bar_area(UI_W, p->ui.h, &top, &x0, &x1);
     track = top + 42;                     /* below the pause icon and the title: the time track */
     if (down && !p->touch_down) {
         p->touch_down = 1;
@@ -2392,9 +2396,9 @@ player *player_open(const player_options *opt)
     p->sub_rgba = malloc(VIDEO_W * VIDEO_H * 4);
     p->sub_work = malloc((VIDEO_W * 8 + 1) * VIDEO_H);
     p->ui.w = UI_W;
-    p->ui.h = UI_H;
+    p->ui.h = ui_height();
     p->ui.stride = UI_W * 4;
-    p->ui.rgba = malloc(UI_W * UI_H * 4);
+    p->ui.rgba = malloc(UI_W * UI_MAX_H * 4);
     p->mode = (screen_mode)settings_get()->screen;
     if (have_resume && resume.screen >= 0 && resume.screen < SCREEN_MODES)
         p->mode = (screen_mode)resume.screen;

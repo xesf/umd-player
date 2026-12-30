@@ -40,7 +40,6 @@
 #define CLIP_MAX     (15ull * 60 * 90000)   /* longer titles are films or episodes: Skip clips leaves them */
 #define NO_PTS       UINT64_MAX
 #define UI_W         960
-#define UI_H         544
 
 /* ---- worker pool for the MPEG-2 slices ---- */
 
@@ -1442,6 +1441,10 @@ static int update_osd(dvdplay *p)
                  p->speed == TEMPO_NORMAL ? "" : "  ", a, b);
         v.progress = p->length ? (float)p->shown_pts / (float)p->length : 0;
     }
+    if (p->ui.h != ui_height()) {     /* the window changed shape */
+        p->ui.h = ui_height();
+        p->osd_valid = 0;
+    }
     int vis = osd_visible(&v);
     if (osd_redraw(&v, p->osd_valid ? &p->osd_drawn : NULL, &p->ui, &from, &to)) {
         p->osd_id = 0x10000000u | ((p->osd_id + 1) & 0x0FFFFFFFu);
@@ -1728,9 +1731,9 @@ dvdplay *dvdplay_open(const dvdplay_options *opt)
     pick_forced(p);
     p->pcm = calloc(PCM_FRAMES * 2, sizeof *p->pcm);
     p->ui.w = UI_W;
-    p->ui.h = UI_H;
+    p->ui.h = ui_height();
     p->ui.stride = UI_W * 4;
-    p->ui.rgba = calloc(UI_W * UI_H, 4);
+    p->ui.rgba = calloc(UI_W * UI_MAX_H, 4);
     p->lock = plat_mutex_create();
     p->cond = plat_cond_create();
     if (!p->cell_start || !p->pcm || !p->ui.rgba || !p->lock || !p->cond || pool_start(&p->pool) < 0) {

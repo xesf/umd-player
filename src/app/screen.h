@@ -26,6 +26,17 @@ typedef struct screen_geom {
     plat_rect area;                   /* the part of the screen the picture may use */
 } screen_geom;
 
+/* The app's own screens (library, manual, time bar, options) are 960 wide and 544 tall, or taller
+   in a window taller than 16:9, up to 4:3's 720. The canvas is centred on the 960x544 screen. */
+#define UI_BASE_H 544
+#define UI_MAX_H  720
+int ui_height(void);
+/* plat_touch, in a canvas h tall, moved inside it. */
+int ui_touch(int *x, int *y, int h);
+/* A 960x544 picture with film strips along its top and bottom, on a canvas h tall: the strips go
+   to the edges, and the rows between are extended. */
+void ui_strips(uint8_t *dst, int h, const uint8_t *src);
+
 const char *screen_mode_name(screen_mode m);
 
 /* active is the detected picture area, or NULL to use the whole frame. screen_aspect is the app's

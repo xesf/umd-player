@@ -6,6 +6,7 @@
 #include "../core/png.h"
 #include "../core/canvas.h"
 #include "osd.h"
+#include "screen.h"
 #include "../platform/platform.h"
 
 #define PAGE_W 960
@@ -14,7 +15,8 @@
 #define STRIP  58             /* the film strip at the top of each page: a tap there closes */
 
 static int open_, first, page, shown = -1;
-static uint8_t *rgba;
+static uint8_t *rgba, *tall;       /* the page, and the page on a taller canvas */
+static int tall_h;
 static uint32_t present_id;
 static int touch_was, touch_x0, touch_y0, touch_x;
 
@@ -51,6 +53,12 @@ static void show(void)
     info.ui_rgba = rgba;
     info.ui_w = PAGE_W;
     info.ui_h = PAGE_H;
+    tall_h = ui_height();
+    if (tall_h > PAGE_H && (tall || (tall = malloc((size_t)PAGE_W * UI_MAX_H * 4)))) {
+        ui_strips(tall, tall_h, rgba);
+        info.ui_rgba = tall;
+        info.ui_h = tall_h;
+    }
     info.ui_stride = PAGE_W * 4;
     info.ui_id = 0xC0000000u | ++present_id;   /* never a library or player UI id */
     plat_present(NULL, &info);
@@ -73,7 +81,7 @@ int manual_update(uint32_t pressed)
         return 0;
     /* A tap on the top film strip closes the manual on a touch screen; a swipe or a tap below
        it turns the page, on the right or left half. */
-    down = plat_touch_inside(&tx, &ty);
+    down = ui_touch(&tx, &ty, tall_h);
     if (down && !touch_was) {
         touch_x0 = tx;
         touch_y0 = ty;
@@ -92,6 +100,8 @@ int manual_update(uint32_t pressed)
         open_ = 0;
         free(rgba);           /* 2 MB, only while the manual is open */
         rgba = NULL;
+        free(tall);
+        tall = NULL;
         shown = -1;
         return 0;
     }

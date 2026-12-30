@@ -157,7 +157,8 @@ typedef struct plat_present_info {
     int overlay_w, overlay_h, overlay_stride;
     uint32_t overlay_id;
     plat_rect overlay_dst;
-    /* UI layer covering the whole screen: RGBA, straight alpha, NULL for none. */
+    /* UI layer as wide as the screen and centred on it: RGBA, straight alpha, NULL for none. Its
+       height is the screen's, or more where plat_video_area is taller than the screen. */
     const uint8_t *ui_rgba;
     int ui_w, ui_h, ui_stride;
     uint32_t ui_id;
@@ -238,16 +239,6 @@ int plat_display_clock(uint64_t *count, double *period_us);
 /* The front touch screen: 1 while a finger is on it, with its position in 960x544 screen
    pixels. 0 on platforms without one. */
 int plat_touch(int *x, int *y);
-/* The same, moved inside the screen: a window of another shape also reports the bars around it. */
-static inline int plat_touch_inside(int *x, int *y)
-{
-    int down = plat_touch(x, y);
-    if (down) {
-        *x = *x < 0 ? 0 : *x > 959 ? 959 : *x;
-        *y = *y < 0 ? 0 : *y > 543 ? 543 : *y;
-    }
-    return down;
-}
 /* 1 when the touch screen is the main way to use the app (a phone or a tablet): the screens
    then draw bigger rows and buttons to tap. 0 where buttons or a keyboard do it. */
 int plat_touch_ui(void);
