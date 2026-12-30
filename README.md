@@ -79,7 +79,7 @@ UMD Player also plays DVD images directly, so you do not have to convert a DVD f
    make -C tools
    ```
 
-2. Build the sound encoder. UMD sound is ATRAC3plus, which FFmpeg cannot encode. `dvd2umd` uses [atracdenc](https://github.com/dcherednik/atracdenc) with two patches from this repository:
+2. Build the sound encoder. UMD sound is ATRAC3plus, which FFmpeg cannot encode. `dvd2umd` uses [atracdenc](https://github.com/dcherednik/atracdenc) with three patches from this repository:
 
    ```
    git clone --recursive https://github.com/dcherednik/atracdenc build/deps/atracdenc
@@ -87,6 +87,7 @@ UMD Player also plays DVD images directly, so you do not have to convert a DVD f
    git checkout cb17070 && git submodule update --init --recursive
    git apply ../../../tools/dvd2umd/atracdenc-framesize.patch
    git apply ../../../tools/dvd2umd/atracdenc-gha-loop.patch
+   git apply ../../../tools/dvd2umd/atracdenc-bitalloc.patch
    sed -i.bak '/CMAKE_OSX_ARCHITECTURES/d' CMakeLists.txt     # macOS with Homebrew: build for this Mac only
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
    cd ../../..
@@ -135,6 +136,7 @@ UMD Player also plays DVD images directly, so you do not have to convert a DVD f
 | `--title "Name"` | The name that the player and the PSP show. Without it, the DVD's volume name |
 | `--size MB` | The size to aim for: 1800 by default, about what a UMD holds. A larger size gives a better picture, up to 2500 kbit/s. For a PSP, use 1950 or less: a PSP is [reported](https://archive.org/details/qros-guide-to-encoding-psp-custom-umd-movies...image-by-cpf) not to play images over 2 GB |
 | `--kbps N` | The film's video bit rate, instead of a size |
+| `--audio-langs es,en`, `--sub-langs es,pt` | The languages of the DVD's audio and subtitle tracks, in their order, for a DVD that does not name them. Without these, such a track shows as Unknown |
 | `--work DIR` | Where the work files go. Without it, a folder beside the image, named after it with `.work` at the end |
 
 Use a new work folder when you change the options or the DVD, because `dvd2umd` reuses the files that it finds there.

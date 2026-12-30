@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- On screens that are not 16:9 (4:3 handhelds, tall phones), movies and DVDs use the whole screen on Android. Before, a 4:3 show on a 4:3 screen had black bars on all four sides.
+- Zoom finds the black bars inside the picture on DVDs too.
+- A track whose language the disc does not give shows as Unknown, and Hebrew is named on discs that use its old code.
+- `dvd2umd`: the sound now goes up to 15 kHz, as on commercial discs. Before, everything above 4.5 kHz was missing, which sounded dull, as in a tunnel. This needs the new patch for the sound encoder: see the README. Convert older images again in a new work folder.
+- `dvd2umd`: subtitles without a language on the DVD were called English. `--sub-langs` and `--audio-langs` name them.
 - `dvd2umd`: films made with v1.3.1 or earlier slow down and freeze on a PSP after a few minutes, and can crash it. The video's timing is now written as the PSP expects. To repair an image, run the same command again if you still have its work folder; it only takes a minute. Otherwise convert the DVD again.
 - `dvd2umd`: NTSC DVDs. Video, such as most concerts and TV, keeps its 29.97 pictures a second; film goes back to its original 23.976.
 - `dvd2umd`: episodes that a DVD lists several times are stored once, long titles share the size budget, and discs with very large menus start on a PSP.
