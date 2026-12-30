@@ -307,7 +307,7 @@ function clearTimers() {
 }
 
 function play() {
-    var k = cell * 8, t = C[k], p = C[k + 4], f = C[k + 7], a = 0, u = -1;
+    var i, k = cell * 8, t = C[k], p = C[k + 4], f = C[k + 7], a = 0, u = -1;
     clearTimers();
     if (dbg) trace();
     if (pg != -1 && p != pg) closePage();
@@ -317,7 +317,9 @@ function play() {
     if (D == 3) { a = aud(); u = sub(); }
     if (rn) {
         rn = 0;
-        if (movieplayer.resume() == 0) { streams(); return; }
+        /* the player keeps one place, which can be another title's */
+        i = movieplayer.getResumeInfo();
+        if (i != undefined && i.playListNumber == t && movieplayer.resume() == 0) { streams(); return; }
     }
     if (mm && pg == -1) cover();
     movieplayer.play(hold, mm, t, pc, 0xE000, 0xBD00 + a, 1, 0xBD80 + (u < 0 ? 0 : u), u < 0 ? 0 : 1);

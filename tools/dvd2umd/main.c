@@ -212,6 +212,10 @@ static void default_title(const char *volume, char *out, size_t size)
     out[n] = 0;
 }
 
+#define MIN_KBPS 900                    /* less looks bad at 720x480 */
+
+static int is_long(const clip *c, int film) { return film || (!c->menu && c->frames >= 10 * 60 * 24); }
+
 int main(int argc, char **argv)
 {
     static job j;
@@ -283,11 +287,12 @@ int main(int argc, char **argv)
         clip_drop_empty(&j, &clips[i]);
     }
 
-    /* Everything but the film first, at constant quality; the film gets what is left. */
+    /* Menus and short clips first, at constant quality. The film and every other long title, such
+       as the episodes of a series, share what is left at one bit rate. */
     budget = (double)j.size * 1e6 * 0.97;
     for (int i = 0; i < count; i++) {
         char path[1200];
-        if (i == film)
+        if (is_long(&clips[i], i == film))
             continue;
         fprintf(stderr, "convert %s (%d of %d)\n", clips[i].name, i + 1, count);
         clip_audio_encode(&j, &clips[i]);
@@ -297,22 +302,35 @@ int main(int argc, char **argv)
         clip_path(&j, &clips[i], "clip.MPS", path, sizeof(path));
         budget -= (double)file_size(path);
     }
-    seconds = (double)clips[film].frames * 1001 / 24000;
+    seconds = 0;
+    for (int i = 0; i < count; i++)
+        if (is_long(&clips[i], i == film)) {
+            /* about 4 MB for each subtitle track of a film */
+            double s = (double)clips[i].frames * 1001 / 24000;
+            budget -= clip_audio_bytes(&clips[i]) + clips[i].nsub * 4e6 * (s < 7200 ? s / 7200 : 1);
+            seconds += s;
+        }
     if (!j.kbps) {
-        /* about 4 MB for each subtitle track of a film */
-        budget -= clip_audio_bytes(&clips[film]) + clips[film].nsub * 4e6;
         j.kbps = (int)(budget * 8 / seconds / 1000);
         if (j.kbps > 2500)
             j.kbps = 2500;
-        if (j.kbps < 1000)
-            die("the size budget leaves under 1000 kbit/s for the film; give a larger --size", NULL);
+        if (j.kbps < MIN_KBPS) {
+            snprintf(num, sizeof(num), "%.0f minutes", seconds / 60);
+            die("the size leaves too low a bit rate for the long titles; give a larger --size, or --kbps:", num);
+        }
     }
-    snprintf(num, sizeof(num), "%d kbit/s", j.kbps);
-    fprintf(stderr, "convert %s, the film: %.0f s at %s\n", clips[film].name, seconds, num);
-    clip_audio_encode(&j, &clips[film]);
-    nmarks = menus_marks(m, film, marks, 4096);
-    clip_video_encode(&j, &clips[film], j.kbps, marks, nmarks);
-    clip_mux(&j, &clips[film]);
+    for (int i = 0; i < count; i++) {
+        if (!is_long(&clips[i], i == film))
+            continue;
+        snprintf(num, sizeof(num), "%d kbit/s", j.kbps);
+        fprintf(stderr, "convert %s, %s: %.0f s at %s\n", clips[i].name, i == film ? "the film" : "a long title",
+                (double)clips[i].frames * 1001 / 24000, num);
+        clip_audio_encode(&j, &clips[i]);
+        nmarks = menus_marks(m, i, marks, 4096);
+        clip_video_encode(&j, &clips[i], j.kbps, marks, nmarks);
+        clip_mux(&j, &clips[i]);
+    }
+    seconds = (double)clips[film].frames * 1001 / 24000;
     clip_cover(&j, &clips[film], "icon0.png", 144, 80, seconds * 0.3);
     clip_cover(&j, &clips[film], "pic1.png", 480, 272, seconds * 0.3);
     write_image(&j, m, title);

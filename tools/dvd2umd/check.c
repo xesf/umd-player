@@ -68,9 +68,12 @@ static uint8_t *u_read(void *user, const char *path, uint32_t *size)
     return b;
 }
 
+static menu *the_menu;
+
+/* A title the player keeps a place in. The film also by name: a test image is short. */
 static int is_film(int title)
 {
-    return title >= 1 && strcmp(u.pl.titles[title - 1].name, "Feature") == 0;   /* by name: a test image is short */
+    return title >= 1 && (strcmp(u.pl.titles[title - 1].name, "Feature") == 0 || (the_menu && menu_title_resumable(the_menu, title)));
 }
 
 static void keep(void)
@@ -442,8 +445,10 @@ int main(int argc, char **argv)
             stayed = 0;
             u.stopped = d.stopped = u.saved = u.st.playing = 0;
             u.st.playlist = 0;
+            the_menu = NULL;
             if ((m = menu_open(&mp, "en")) == NULL)
                 return 2;
+            the_menu = m;
             menu_set_state(m, "v1 0 0 0 0 0 1 i77");
             u.seen = 0;
             menu_start(m);

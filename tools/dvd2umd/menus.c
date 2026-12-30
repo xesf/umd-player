@@ -212,6 +212,8 @@ static int same_sound(job *j, const pgc *g, int i, int k)
     return strcmp(a, b) == 0;
 }
 
+/* Adds a chain's streams to its clip: chains that play the same cells with other subtitles (as
+   the episodes of Surface do) share one, which then has the streams of all. */
 static void title_streams(job *j, clip *c, const pgc *g)
 {
     for (int i = 0; i < 8; i++) {
@@ -219,8 +221,10 @@ static void title_streams(job *j, clip *c, const pgc *g)
         if (g->p.play.audio_id[i] < 0)
             continue;
         for (int k = 0; k < 8; k++)
+            dup |= k < c->naudio && c->audio[k].id == g->p.play.audio_id[i];
+        for (int k = 0; k < 8; k++)
             dup |= k != i && g->p.play.audio_id[k] >= 0 && same_sound(j, g, i, k);
-        if (dup)
+        if (dup || c->naudio == 8)
             continue;
         c->audio[c->naudio].id = g->p.play.audio_id[i];
         stream_lang(j, g->vts, 0, i, c->audio[c->naudio++].lang);
@@ -228,6 +232,11 @@ static void title_streams(job *j, clip *c, const pgc *g)
     for (int forced = 0; forced < 2; forced++)
         for (int i = 0; i < 32 && c->nsub < 32; i++)
             if (g->p.play.subp_id[i] >= 0) {
+                int have = 0;
+                for (int k = 0; k < c->nsub; k++)
+                    have |= c->sub[k].id == g->p.play.subp_id[i] && c->sub[k].forced == forced;
+                if (have)
+                    continue;
                 c->sub[c->nsub].id = g->p.play.subp_id[i];
                 c->sub[c->nsub].forced = forced;
                 stream_lang(j, g->vts, 1, i, c->sub[c->nsub++].lang);
@@ -296,8 +305,7 @@ disc_menus *menus_plan(job *j)
             for (int o = 0; o < m->npgc && !c; o++) {    /* chains that play the same cells share a clip */
                 const pgc *q = &m->pgcs[o];
                 int same = q->clip >= 0 && q->dom == 3 && q->vts == g->vts && q->p.play.ncells == g->p.play.ncells &&
-                           memcmp(q->p.play.audio_id, g->p.play.audio_id, sizeof(g->p.play.audio_id)) == 0 &&
-                           memcmp(q->p.play.subp_id, g->p.play.subp_id, sizeof(g->p.play.subp_id)) == 0;
+                           memcmp(q->p.play.palette, g->p.play.palette, sizeof(g->p.play.palette)) == 0;
                 for (int k = 0; same && k < g->p.play.ncells; k++)
                     same = q->cells[k].first == g->cells[k].first && q->hold[k] == g->hold[k];
                 if (same)
@@ -306,8 +314,8 @@ disc_menus *menus_plan(job *j)
             if (!c) {
                 c = new_clip(m, g);
                 c->film = i == m->film;
-                title_streams(j, c, g);
             }
+            title_streams(j, c, g);
             g->clip = (int)(c - m->clips);
             for (int k = 0; k < g->p.play.ncells; k++)
                 g->ccell[k] = clip_cell(c, &g->cells[k], g->hold[k]);
