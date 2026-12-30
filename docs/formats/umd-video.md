@@ -62,7 +62,7 @@ Status: verified with firmware 6.61's `video_main_plugin.prx`, run in PPSSPP 2.0
 
 Limits that give no error:
 
-- The SPS timing of 24000/1001 film with `pic_struct` 0 must be `num_units_in_tick = 5005`, `time_scale = 240000`. The player compares the first number with 5005 (`video_main_plugin.prx` 0x147EC). With 1001 and 48000, the same rate, it takes the film for 60 Hz video: the picture runs ahead of the sound, and after 2 to 4 minutes the film freezes. A PSP-2000 slowed down and crashed. PPSSPP 2.0.2 hides this, because it gives the player numbers of its own.
+- The SPS timing of 24000/1001 film with `pic_struct` 0 must be `num_units_in_tick = 5005`, `time_scale = 240000`. *Sixth Sense*, *Sky High* and the film clips of *Silent Hill Experience* have it; frame pictures at 30000/1001 (other clips of *Silent Hill Experience*) and the discs coded with fields have 4004 and 240000 (read from 11 discs, 2026-12-30). The player compares the first number with 5005 (`video_main_plugin.prx` 0x147EC). With 1001 and 48000, the same rate, it takes the film for 60 Hz video: the picture runs ahead of the sound, and after 2 to 4 minutes the film freezes. A PSP-2000 slowed down and crashed. PPSSPP 2.0.2 hides this, because it gives the player numbers of its own.
 - A picture (an access unit) of 65536 bytes or more: the PSP decodes its first 65535 bytes, so the lower part of the picture is damaged.
 - The 720 pixels of video are 872.7 menu units wide with the pixel shape 40:33 (654.5 with 10:11), centred on the 854 units of the screen. The PSP cuts what is outside.
 
@@ -253,7 +253,7 @@ H.264 in Annex B format, Main profile (77), level 3.0, 720x480, and 2 reference 
 
 Status: verified on all 5 discs with `umddemux <iso> <dir> -T`.
 
-The SPS timing is `num_units_in_tick = 4004`, `time_scale = 240000`: one field lasts 1/59.94 s, which is 1501.5 ticks at 90 kHz. The SEI `pic_struct` is present on every access unit:
+The SPS timing is `num_units_in_tick = 4004`, `time_scale = 240000` (5005 and 240000 for film with `pic_struct` 0, see [What the PSP refuses](#what-the-psp-refuses)): one field lasts 1/59.94 s, which is 1501.5 ticks at 90 kHz. The SEI `pic_struct` is present on every access unit:
 
 | Coding | `pic_struct` | Fields per access unit |
 |---|---|---|

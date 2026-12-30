@@ -43,7 +43,7 @@ To check:
 - [ ] Windows: v1.2.2 fixes the stutter and the strip at the top of the picture in large and full-screen windows. Waiting for the user who reported it to confirm. If it still happens, ask for `%APPDATA%\umdplayer\log.txt` and the screen's refresh rate.
 - [ ] Screen sync on Windows, Linux (Steam Deck) and the Vita: built, but not yet tested on the hardware.
 - [x] `dvd2umd`: a full DVD with its menus on a real PSP (*Mad Max*, PSP-2000 with ARK, 2026-12-23).
-- [ ] `dvd2umd`: on the PSP-2000, *Star Wars* slowed down and crashed (reported 2026-12-24). Cause: the SPS timing. Reproduced and fixed in PPSSPP on 2026-12-30; to confirm on the PSP.
+- [x] `dvd2umd`: on the PSP-2000, *Star Wars* slowed down and crashed (reported 2026-12-24). Cause: the SPS timing. Fixed on 2026-12-30, and confirmed on the PSP.
 - [ ] `dvd2umd`: an NTSC film DVD, with menus. Video was converted from a real disc (*Tokyo Dome*); film was only tested on a made-up clip.
 - [ ] `dvd2umd`: 4:3 discs (*Surface*, the menus of *Live at Slane Castle*): in PPSSPP the picture fills the screen and the highlights are off. Find out if a PSP does the same.
 - [x] `dvd2umd`: *Star Wars* on the PSP, with a compressed menu file (2026-12-23).
