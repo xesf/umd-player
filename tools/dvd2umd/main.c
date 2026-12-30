@@ -17,7 +17,7 @@
    (H.264), atracdenc with the patches in this folder (ATRAC3plus; set ATRACDENC to its path if
    it is not in PATH).
 
-   This version converts PAL discs, camera angle 1, menus in English (or the first language). */
+   Converts PAL and NTSC discs, camera angle 1, menus in English (or the first language). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -214,7 +214,7 @@ static void default_title(const char *volume, char *out, size_t size)
 
 #define MIN_KBPS 900                    /* less looks bad at 720x480 */
 
-static int is_long(const clip *c, int film) { return film || (!c->menu && c->frames >= 10 * 60 * 24); }
+static int is_long(const clip *c, int film) { return film || (!c->menu && clip_seconds(c, c->frames) >= 10 * 60); }
 
 int main(int argc, char **argv)
 {
@@ -306,7 +306,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < count; i++)
         if (is_long(&clips[i], i == film)) {
             /* about 4 MB for each subtitle track of a film */
-            double s = (double)clips[i].frames * 1001 / 24000;
+            double s = clip_seconds(&clips[i], clips[i].frames);
             budget -= clip_audio_bytes(&clips[i]) + clips[i].nsub * 4e6 * (s < 7200 ? s / 7200 : 1);
             seconds += s;
         }
@@ -324,13 +324,13 @@ int main(int argc, char **argv)
             continue;
         snprintf(num, sizeof(num), "%d kbit/s", j.kbps);
         fprintf(stderr, "convert %s, %s: %.0f s at %s\n", clips[i].name, i == film ? "the film" : "a long title",
-                (double)clips[i].frames * 1001 / 24000, num);
+                clip_seconds(&clips[i], clips[i].frames), num);
         clip_audio_encode(&j, &clips[i]);
         nmarks = menus_marks(m, i, marks, 4096);
         clip_video_encode(&j, &clips[i], j.kbps, marks, nmarks);
         clip_mux(&j, &clips[i]);
     }
-    seconds = (double)clips[film].frames * 1001 / 24000;
+    seconds = clip_seconds(&clips[film], clips[film].frames);
     clip_cover(&j, &clips[film], "icon0.png", 144, 80, seconds * 0.3);
     clip_cover(&j, &clips[film], "pic1.png", 480, 272, seconds * 0.3);
     write_image(&j, m, title);

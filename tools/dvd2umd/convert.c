@@ -18,7 +18,6 @@
 
 #define NO_TS UINT64_MAX
 #define TS_MASK ((1ull << 33) - 1)
-#define FRAME_TICKS 3600            /* a PAL picture on the DVD's clock */
 #define HOLD_FRAMES 12
 #define DTS_DELAY 4505              /* DTS = the i-th smallest PTS - 4504.5, as on the discs */
 #define AT3_FRAME 688               /* 129 kbit/s, config 0x4855 */
@@ -26,7 +25,32 @@
 #define AT3_SKIP 3                  /* atracdenc's delay 4464 + 1680 samples of silence = 3 frames */
 #define AT3_PAD 1680
 #define PAL_SLOW "0.959040959"      /* 24000/1001 / 25 */
-#define LONG_CLIP (10 * 60 * DVD_FPS)   /* pictures: longer clips are sampled, not read whole */
+#define LONG_CLIP (10 * 60 * 25)    /* pictures: longer clips are sampled, not read whole */
+
+/* A picture's length in quarters of a 90 kHz tick: on the DVD's clock, and on the UMD's. */
+static uint32_t dvd_quarters(const clip *c)
+{
+    return c->rate == RATE_PAL ? 14400 : c->rate == RATE_VIDEO ? 12012 : 15015;
+}
+
+static uint32_t umd_quarters(const clip *c) { return c->rate == RATE_VIDEO ? 12012 : 15015; }
+
+/* The time of picture k in title.vob. */
+static uint64_t dvd_pts(const clip *c, uint64_t k) { return CLIP_START + (k * dvd_quarters(c) + 2) / 4; }
+
+/* The pictures that ticks take, a part of one as a whole one. NTSC times are rounded, so there a
+   rest of half a millisecond is none. */
+static uint32_t dvd_pictures(const clip *c, uint64_t ticks)
+{
+    uint64_t q = ticks * 4, slack = c->rate == RATE_PAL ? 0 : 180, one = dvd_quarters(c);
+    return (uint32_t)(((q > slack ? q - slack : 0) + one - 1) / one);
+}
+
+/* The display time of the k-th picture, rounded as the film discs round 3753.75 (90000, 93754,
+   97508, 101261, ...). */
+uint64_t frame_pts(const clip *c, uint64_t k) { return CLIP_START + (k * umd_quarters(c) + 2) / 4; }
+
+double clip_seconds(const clip *c, uint32_t frames) { return (double)frames * umd_quarters(c) / 360000; }
 
 void clip_path(const job *j, const clip *c, const char *file, char *out, size_t size)
 {
@@ -161,7 +185,8 @@ static int load_cells(const job *j, clip *c)
                &c->mpeg_seen, &subs) != 8 || n != c->ncells)
         die("the work folder is from another run: delete", path);
     c->subs_seen = subs;
-    c->interlaced = lace;
+    c->interlaced = lace & 1;
+    c->rate = (clip_rate)(lace >> 1);
     for (int i = 0; i < n; i++) {
         unsigned first, last;
         if (fscanf(f, "%u %u %u %u", &first, &last, &c->cells[i].frame, &c->cells[i].frames) != 4 ||
@@ -173,6 +198,70 @@ static int load_cells(const job *j, clip *c)
 }
 
 static void analyse(job *j, clip *c);
+
+/* What an NTSC clip holds, from up to three samples of its cells. Film on a DVD has the flag
+   "repeat first field" on every second picture; film that was made into video before has the
+   repeated fields in the pictures, two in five (FFmpeg's idet counts them); the rest is video. */
+static clip_rate ntsc_rate(job *j, const clip *c)
+{
+    enum { SAMPLE = 6000 };
+    static uint8_t buf[SAMPLE * SECTOR];
+    char path[1200], out[16384];
+    long pictures = 0, flags = 0, fields = 0, repeated = 0;
+    uint32_t total = 0;
+
+    clip_path(j, c, "sample.vob", path, sizeof(path));
+    for (int k = 0; k < c->ncells; k++)
+        total += c->cells[k].last + 1 - c->cells[k].first;
+    for (int part = 0; part < 3 && (part == 0 || total > 3 * SAMPLE); part++) {
+        uint32_t skip = total > 3 * SAMPLE ? total / 10 * (part == 0 ? 2 : part == 1 ? 5 : 8) : 0, n = 0, last4 = 0xFFFFFFFF;
+        char *argv[] = {"ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:v:0",
+                        "-vf", "idet", "-f", "null", "-", NULL};
+        const char *m = NULL;
+        long a = 0, b = 0, d = 0;
+        FILE *f;
+        for (int k = 0; k < c->ncells && n < SAMPLE; k++) {
+            uint32_t size = c->cells[k].last + 1 - c->cells[k].first, take;
+            if (skip >= size) {
+                skip -= size;
+                continue;
+            }
+            take = size - skip < SAMPLE - n ? size - skip : SAMPLE - n;
+            if (j->src.read_sectors(j->src.user, c->cells[k].first + skip, take, buf + (size_t)n * SECTOR) < 0)
+                die("read error in", j->in);
+            n += take;
+            skip = 0;
+        }
+        for (uint32_t k = 0; k < n; k++) {      /* the picture coding extensions */
+            uint32_t pos = 0;
+            ps_packet pk;
+            while (pos < SECTOR && ps_next(buf + (size_t)k * SECTOR, SECTOR, &pos, &pk) == PS_OK) {
+                if ((pk.stream_id & 0xF0) != 0xE0)
+                    continue;
+                for (uint32_t i = 0; i < pk.size; i++) {
+                    if (last4 == 0x1B5 && pk.data[i] >> 4 == 8 && i + 3 < pk.size) {
+                        pictures++;
+                        flags += pk.data[i + 3] >> 1 & 1;
+                    }
+                    last4 = last4 << 8 | pk.data[i];
+                }
+            }
+        }
+        if ((f = fopen(path, "wb")) == NULL || fwrite(buf, SECTOR, n, f) != n || fclose(f) != 0)
+            die("write error in", path);
+        if (proc_capture(argv, 2, out, sizeof(out)) == 0)
+            for (const char *q = out; (q = strstr(q, "Repeated Fields:")) != NULL; q++)
+                m = q;
+        if (m && sscanf(m, "Repeated Fields: Neither: %ld Top: %ld Bottom: %ld", &a, &b, &d) == 3) {
+            fields += a + b + d;
+            repeated += b + d;
+        }
+    }
+    remove(path);
+    if (pictures > 0 && flags * 100 >= pictures * 35)
+        return RATE_FILM;
+    return fields >= 50 && repeated * 100 >= fields * 30 ? RATE_TELECINE : RATE_VIDEO;
+}
 
 /* Writes the clip's cells in order, the first angle's units only. The first cell starts at
    CLIP_START; each cell goes on from where the one before ended (after its hold), on a whole
@@ -192,6 +281,7 @@ void clip_extract(job *j, clip *c)
         die("cannot create", path);
     if (load_cells(j, c))
         return;
+    c->rate = c->pal ? RATE_PAL : ntsc_rate(j, c);
     clip_path(j, c, "title.vob", path, sizeof(path));
     snprintf(part, sizeof(part), "%s.part", path);
     if ((f = fopen(part, "wb")) == NULL)
@@ -201,7 +291,8 @@ void clip_extract(job *j, clip *c)
     for (int k = 0; k < c->ncells; k++) {
         src_cell *cl = &c->cells[k];
         uint32_t sector = cl->first, ilvu_end = UINT32_MAX, ilvu_next = UINT32_MAX;
-        uint64_t start = CLIP_START + (out_end - CLIP_START + FRAME_TICKS - 1) / FRAME_TICKS * FRAME_TICKS;
+        uint32_t at = dvd_pictures(c, out_end - CLIP_START);
+        uint64_t start = dvd_pts(c, at);
         int first_nav = 1;
         out_end = start;
         while (sector <= cl->last) {
@@ -249,12 +340,12 @@ void clip_extract(job *j, clip *c)
             }
             sector = jump != UINT32_MAX ? jump : sector + n;
         }
-        cl->frame = (uint32_t)((start - CLIP_START) / FRAME_TICKS);
-        cl->frames = (uint32_t)((out_end - start + FRAME_TICKS - 1) / FRAME_TICKS);
+        cl->frame = at;
+        cl->frames = dvd_pictures(c, out_end - start);
         if (cl->frames < (cl->hold ? HOLD_FRAMES : 1))
             cl->frames = cl->hold ? HOLD_FRAMES : 1;
         c->frames = cl->frame + cl->frames + (cl->hold ? HOLD_FRAMES : 0);
-        out_end = CLIP_START + (uint64_t)c->frames * FRAME_TICKS;
+        out_end = dvd_pts(c, c->frames);
     }
     if (fclose(f) != 0)
         die("write error in", part);
@@ -264,7 +355,7 @@ void clip_extract(job *j, clip *c)
     snprintf(part, sizeof(part), "%s.part", path);
     if ((f = fopen(part, "w")) == NULL)
         die("cannot create", part);
-    fprintf(f, "%d %u %d %x %x %x %x %llx\n", c->ncells, c->frames, c->interlaced, c->audio_seen, c->dts_seen, c->lpcm_seen,
+    fprintf(f, "%d %u %d %x %x %x %x %llx\n", c->ncells, c->frames, c->interlaced | (int)c->rate << 1, c->audio_seen, c->dts_seen, c->lpcm_seen,
             c->mpeg_seen, (unsigned long long)c->subs_seen);
     for (int k = 0; k < c->ncells; k++)
         fprintf(f, "%u %u %u %u\n", c->cells[k].first, c->cells[k].last, c->cells[k].frame, c->cells[k].frames);
@@ -289,7 +380,7 @@ static void analyse(job *j, clip *c)
                         "-vf", "idet", "-frames:v", parts == 1 ? "3000" : "400", "-f", "null", "-", NULL};
         const char *m = NULL;
         long t = 0, b = 0, p = 0;
-        snprintf(ss, sizeof(ss), "%.0f", parts == 1 ? 0 : (double)c->frames / DVD_FPS * (k == 1 ? 0.2 : k == 2 ? 0.5 : 0.8));
+        snprintf(ss, sizeof(ss), "%.0f", parts == 1 ? 0 : (double)c->frames * dvd_quarters(c) / 360000 * (k == 1 ? 0.2 : k == 2 ? 0.5 : 0.8));
         /* The last report: FFmpeg may also print one from an empty first filter graph. */
         if (proc_capture(argv, 2, out, sizeof(out)) == 0)
             for (const char *q = out; (q = strstr(q, "Multi frame detection:")) != NULL; q++)
@@ -300,13 +391,13 @@ static void analyse(job *j, clip *c)
         bff += b;
         prog += p;
     }
-    c->interlaced = tff + bff > prog;
+    c->interlaced = tff + bff > prog && c->rate != RATE_FILM && c->rate != RATE_TELECINE;
 }
 
 /* ---- sound ---- */
 
-/* What the clip's sound takes in 48 kHz samples: 24000/1001 pictures a second make 2002 each. */
-static uint64_t clip_samples(const clip *c) { return (uint64_t)c->frames * 2002; }
+/* What the clip's sound takes in 48 kHz samples: a picture of 23.976 a second makes 2002. */
+static uint64_t clip_samples(const clip *c) { return (uint64_t)c->frames * umd_quarters(c) * 2 / 15; }
 
 uint32_t clip_audio_bytes(const clip *c)
 {
@@ -362,8 +453,8 @@ void clip_audio_encode(job *j, clip *c)
             argv[n++] = map;
             snprintf(filter, sizeof(filter),
                      "aresample=async=1:first_pts=0,aformat=channel_layouts=stereo,atrim=start=1,asetpts=PTS-STARTPTS,"
-                     "atempo=" PAL_SLOW ",aresample=48000,apad,atrim=end_sample=%llu,adelay=delays=%dS:all=1,asetrate=44100",
-                     (unsigned long long)(clip_samples(c) + 4 * AT3_SAMPLES), AT3_PAD);
+                     "%saresample=48000,apad,atrim=end_sample=%llu,adelay=delays=%dS:all=1,asetrate=44100",
+                     c->rate == RATE_PAL ? "atempo=" PAL_SLOW "," : "", (unsigned long long)(clip_samples(c) + 4 * AT3_SAMPLES), AT3_PAD);
         } else {
             argv[n++] = "-f";
             argv[n++] = "lavfi";
@@ -432,10 +523,10 @@ static void sps_put32(sps_bits *b, int at, uint32_t v)
     }
 }
 
-/* Main profile, frames only, as x264 writes it here. Sets num_units_in_tick 5005 and time_scale
-   240000 for 24000/1001 pictures a second. nal: after the start code. Returns the new size, or 0
+/* Main profile, frames only, as x264 writes it here. Sets num_units_in_tick, and time_scale
+   240000. nal: after the start code. Returns the new size, or 0
    for an SPS that is not as expected. out must hold size * 3 / 2 + 8 bytes. */
-static int sps_set_timing(const uint8_t *nal, int size, uint8_t *out)
+static int sps_set_timing(const uint8_t *nal, int size, uint32_t units, uint8_t *out)
 {
     uint8_t raw[256];
     sps_bits b = {raw, 0, 0};
@@ -484,7 +575,7 @@ static int sps_set_timing(const uint8_t *nal, int size, uint8_t *out)
     }
     if (!sps_u(&b, 1) || b.pos + 64 > b.end)
         return 0;
-    sps_put32(&b, b.pos, 5005);
+    sps_put32(&b, b.pos, units);
     sps_put32(&b, b.pos + 32, 240000);
     zeros = 0;
     for (int i = 0; i < n; i++) {
@@ -500,7 +591,8 @@ static int sps_set_timing(const uint8_t *nal, int size, uint8_t *out)
 
 /* A PSP plays pictures at 24 a second only when num_units_in_tick is 5005, the value at the time
    scale of UMD streams (240000). x264 writes 1001 and 48000, the same rate: with these a PSP
-   shows the film at 30 a second, ahead of its sound, and stops after a few minutes. */
+   shows the film at 30 a second, ahead of its sound, and stops after a few minutes. Video of
+   30000/1001 pictures a second has 4004. */
 static int fix_timing(const job *j, const clip *c)
 {
     char path[1200], part[1210];
@@ -527,7 +619,7 @@ static int fix_timing(const job *j, const clip *c)
                     while (n > 0 && sps[n - 1] == 0)
                         n--;
                     tail = nsps - n;
-                    if ((w = sps_set_timing(sps, n, out)) == 0)
+                    if ((w = sps_set_timing(sps, n, umd_quarters(c) / 3, out)) == 0)
                         die("cannot set the timing of", path);
                     changed |= w != n || memcmp(out, sps, (size_t)n) != 0;
                     fwrite(out, 1, (size_t)w, o);
@@ -620,8 +712,11 @@ static void encode_video(job *j, clip *c, int kbps, const uint32_t *marks, int n
     /* fps: a still is one picture on the DVD; here it is repeated for as long as it shows, and
        tpad holds the last one to the end. setfield=prog: the y4m header says progressive, or
        x264 would code fields (MBAFF), which the Vita shows at half height. */
-    snprintf(vf, sizeof(vf), "fps=25:start_time=1,tpad=stop=-1:stop_mode=clone,%sscale=720:480:flags=lanczos,setfield=prog,"
-             "format=yuv420p", c->interlaced ? "bwdif=mode=send_frame:parity=auto," : "");
+    snprintf(vf, sizeof(vf), "fps=%s:start_time=1,%stpad=stop=-1:stop_mode=clone,%sscale=720:480:flags=lanczos,setfield=prog,"
+             "format=yuv420p",
+             c->rate == RATE_PAL ? "25" : c->rate == RATE_FILM ? "24000/1001" : "30000/1001",
+             c->rate == RATE_TELECINE ? "fieldmatch,bwdif=mode=send_frame:deint=interlaced,decimate," : "",
+             c->interlaced ? "bwdif=mode=send_frame:parity=auto," : "");
     for (int pass = 1; pass <= passes; pass++) {
         /* reinit_filter 0: the colour label can change from cell to cell, and FFmpeg would build the
            filters anew, with fps starting again at the clip's start */
@@ -644,7 +739,7 @@ static void encode_video(job *j, clip *c, int kbps, const uint32_t *marks, int n
         enc[n++] = "--level";
         enc[n++] = "3.0";
         enc[n++] = "--fps";
-        enc[n++] = "24000/1001";
+        enc[n++] = c->rate == RATE_VIDEO ? "30000/1001" : "24000/1001";
         enc[n++] = "--pic-struct";          /* pic_struct 0 on every frame, as on the film discs */
         enc[n++] = "--ref";
         enc[n++] = "2";
@@ -658,7 +753,7 @@ static void encode_video(job *j, clip *c, int kbps, const uint32_t *marks, int n
         enc[n++] = "--direct";              /* temporal direct: no disc uses it, our decoder neither */
         enc[n++] = "spatial";
         enc[n++] = "--keyint";
-        enc[n++] = "24";
+        enc[n++] = c->rate == RATE_VIDEO ? "30" : "24";
         enc[n++] = "--min-keyint";
         enc[n++] = "12";
         enc[n++] = "--aud";
@@ -728,15 +823,17 @@ typedef struct sub_track {
 } sub_track;
 
 /* The DVD's clock (title.vob) to the UMD's: 25 pictures a second become 23.976. */
-static uint64_t slow(uint64_t t)
+static uint64_t slow(const clip *c, uint64_t t)
 {
+    if (c->rate != RATE_PAL)
+        return t <= CLIP_START ? CLIP_START : t;
     return t <= CLIP_START ? CLIP_START : CLIP_START + ((t - CLIP_START) * 25 * 1001 + 12000) / 24000;
 }
 
 /* A UMD subtitle unit: 18 bytes and a PNG, on the 720x480 picture. */
-static uint8_t *make_unit(const dvd_spu *sp, uint64_t ticks, uint32_t *size)
+static uint8_t *make_unit(const dvd_spu *sp, int height, uint64_t ticks, uint32_t *size)
 {
-    double y0 = sp->y * 480.0 / 576.0, y1 = (sp->y + sp->h) * 480.0 / 576.0;
+    double y0 = sp->y * 480.0 / height, y1 = (sp->y + sp->h) * 480.0 / height;
     int top = (int)y0, h = (int)(y1 + 0.999) - top;
     uint32_t len;
     uint8_t *small = pngw_scale(sp->rgba, sp->w, sp->h, 0, y0 - top, sp->w, y1 - top, sp->w, h);
@@ -774,7 +871,7 @@ static void read_subs(job *j, clip *c, sub_track *out, int count_only)
     static uint8_t buf[CHUNK * SECTOR];
     char vob[1200];
     size_t got;
-    uint64_t clip_end = CLIP_START + (uint64_t)c->frames * FRAME_TICKS;
+    uint64_t clip_end = dvd_pts(c, c->frames);
     FILE *f;
 
     memset(in, 0, sizeof(in));
@@ -794,8 +891,8 @@ static void read_subs(job *j, clip *c, sub_track *out, int count_only)
                     } \
                     memset(&tr->u[tr->n], 0, sizeof(sub_unit)); \
                     if (!count_only) { \
-                        tr->u[tr->n].pts = slow(w->start); \
-                        tr->u[tr->n].data = make_unit(&w->sp, slow(stop) - slow(w->start), &tr->u[tr->n].size); \
+                        tr->u[tr->n].pts = slow(c, w->start); \
+                        tr->u[tr->n].data = make_unit(&w->sp, c->height, slow(c, stop) - slow(c, w->start), &tr->u[tr->n].size); \
                         if (!tr->u[tr->n].data) \
                             continue; \
                     } \
@@ -933,13 +1030,6 @@ static int cmp_u64(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-/* The display time of the k-th picture: 23.976 frames from CLIP_START, rounded as the film
-   discs round 3753.75 (90000, 93754, 97508, 101261, ...). */
-uint64_t frame_pts(uint64_t k)
-{
-    return CLIP_START + (k * 15015 + 2) / 4;
-}
-
 typedef struct poc_ix {
     int poc;
     uint32_t au;
@@ -953,7 +1043,7 @@ static int cmp_poc(const void *a, const void *b)
 
 /* Gives the access units from first to n-1 (one IDR period, closed GOPs) their display
    order: by picture order count, after the display positions before them. */
-static void order_period(au_meta *m, const int *poc, uint32_t first, uint32_t n)
+static void order_period(const clip *c, au_meta *m, const int *poc, uint32_t first, uint32_t n)
 {
     poc_ix *ix = malloc((n - first + 1) * sizeof(*ix));
     for (uint32_t i = first; i < n; i++) {
@@ -962,13 +1052,13 @@ static void order_period(au_meta *m, const int *poc, uint32_t first, uint32_t n)
     }
     qsort(ix, n - first, sizeof(*ix), cmp_poc);
     for (uint32_t i = first; i < n; i++)
-        m[ix[i - first].au].pts = frame_pts(i);
+        m[ix[i - first].au].pts = frame_pts(c, i);
     free(ix);
 }
 
 /* Pass 1: each access unit's size, display time, decode time and GOP start. x264 writes
    frame pictures only (pic_struct 0), so the times follow from the display order. */
-static au_meta *scan_video(const char *path, uint32_t *count)
+static au_meta *scan_video(const clip *c, const char *path, uint32_t *count)
 {
     static h264_parser h264;
     au_reader r = {0};
@@ -994,7 +1084,7 @@ static au_meta *scan_video(const char *path, uint32_t *count)
             poc = realloc(poc, cap * sizeof(*poc));
         }
         if (info.is_idr && n > period) {
-            order_period(m, poc, period, n);
+            order_period(c, m, poc, period, n);
             period = n;
         }
         memset(&m[n], 0, sizeof(m[n]));
@@ -1005,7 +1095,7 @@ static au_meta *scan_video(const char *path, uint32_t *count)
         n++;
     }
     if (n > period)
-        order_period(m, poc, period, n);
+        order_period(c, m, poc, period, n);
     fclose(r.f);
     free(r.buf);
     free(poc);
@@ -1135,10 +1225,10 @@ void clip_mux(job *j, clip *c)
     clip_path(j, c, "clip.MPS", mps, sizeof(mps));
     if (fix_timing(j, c))                   /* also a file that an earlier version left */
         remove(mps);
-    meta = scan_video(h264, &n);
+    meta = scan_video(c, h264, &n);
     if (n != c->frames)
         die("the video does not have the clip's picture count:", h264);
-    c->end_pts = (uint32_t)frame_pts(n);
+    c->end_pts = (uint32_t)frame_pts(c, n);
 
     memset(subs, 0, sizeof(subs));
     if (c->nsub)
@@ -1198,7 +1288,7 @@ void clip_mux(job *j, clip *c)
     memset(streams, 0, sizeof(streams));
     streams[ns].stream_id = 0xE0;
     streams[ns].kind = UMDV_STREAM_VIDEO;
-    streams[ns].attr[0] = 0x11;                      /* 23.976 film */
+    streams[ns].attr[0] = c->rate == RATE_VIDEO ? 0x14 : 0x11;   /* 29.97 or 23.976 pictures a second */
     streams[ns++].attr[1] = c->wide ? 0x10 : 0x20;
     for (int t = 0; t < track_count(c); t++, ns++) {
         streams[ns].stream_id = 0xBD;
@@ -1224,6 +1314,7 @@ void clip_mux(job *j, clip *c)
         free(subs[t].u);
     fprintf(stderr, "  %s: %.1f s, %.1f MB, %d audio, %d subtitle tracks (%u packets)%s\n", c->name,
             (double)(c->end_pts - CLIP_START) / 90000, (double)file_size(mps) / 1e6, track_count(c), c->nsub,
-            mx.stats.sub_packs, c->interlaced ? ", deinterlaced" : "");
+            mx.stats.sub_packs, c->interlaced ? ", deinterlaced" : c->rate == RATE_FILM ? ", NTSC film" :
+            c->rate == RATE_TELECINE ? ", NTSC film from video" : c->rate == RATE_VIDEO ? ", NTSC video" : "");
     umd_mux_free(&mx);
 }

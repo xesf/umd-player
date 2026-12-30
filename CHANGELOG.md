@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `dvd2umd`: films made with v1.3.1 or earlier slow down and freeze on a PSP after a few minutes, and can crash it. The video's timing is now written as the PSP expects. To repair an image, run the same command again if you still have its work folder; it only takes a minute. Otherwise convert the DVD again.
+- `dvd2umd`: NTSC DVDs. Video, such as most concerts and TV, keeps its 29.97 pictures a second; film goes back to its original 23.976.
 - `dvd2umd`: episodes that a DVD lists several times are stored once, long titles share the size budget, and discs with very large menus start on a PSP.
 
 ## v1.3.1 (2026-12-23)

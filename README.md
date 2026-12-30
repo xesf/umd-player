@@ -21,7 +21,7 @@ The screenshots use placeholder discs. With your discs, the library shows each d
 - **Remembers** where you stopped each disc and its settings.
 - **Info sheets** (off by default): a UMD Archive Collective info sheet for each disc, with its title, languages, aspect ratio, size and checksums, in a `metadata` folder beside the images.
 - **DVD-Video too** (decrypted DVD images, `.iso` with ISO 9660 or UDF): MPEG-2 video, AC-3, DTS, LPCM and MPEG audio, subtitles, chapters, angles, and with "Start with: Disc" the DVD's own menus. A picture from the film is its cover in the library. The app does not decrypt DVDs: rip them with a tool you have the right to use.
-- **Make your own UMD**: [`dvd2umd`](#make-your-own-umd), a command-line tool, converts a PAL DVD into a UMD Video image, with its menus.
+- **Make your own UMD**: [`dvd2umd`](#make-your-own-umd), a command-line tool, converts a DVD into a UMD Video image, with its menus.
 - **Battery-aware**: the screen stays on during a movie, and the CPU runs at 333 MHz while it plays.
 
 ## Install
@@ -64,7 +64,7 @@ UMD Player also plays DVD images directly, so you do not have to convert a DVD f
 
 ### What you need
 
-- A decrypted `.iso` image of a **PAL** DVD that you have the right to copy. NTSC DVDs, encrypted DVDs and video files such as `.mp4` or `.mkv` do not work.
+- A decrypted `.iso` image of a PAL or NTSC DVD that you have the right to copy. Encrypted DVDs and video files such as `.mp4` or `.mkv` do not work.
 - macOS or Linux.
 - FFmpeg, x264, CMake and libsndfile. On macOS, install them with `brew install ffmpeg x264 cmake libsndfile`.
 - About 15 GB of free disk space for the work files.

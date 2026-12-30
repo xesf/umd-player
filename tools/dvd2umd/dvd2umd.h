@@ -10,7 +10,15 @@
 
 #define SECTOR 2048
 #define CLIP_START 90000            /* the first picture's PTS on every test disc */
-#define DVD_FPS 25                  /* this version converts PAL only */
+
+/* The pictures of a clip: on the DVD, and on the UMD. */
+typedef enum clip_rate {
+    RATE_PAL,                       /* 25 a second, slowed to 23.976 */
+    RATE_FILM,                      /* NTSC film with pulldown flags: 23.976 on both */
+    RATE_TELECINE,                  /* NTSC film stored as 29.97 with repeated fields: 23.976 on the UMD */
+    RATE_VIDEO                      /* NTSC video: 29.97 on both */
+} clip_rate;
+
 #define MAX_CLIPS 200
 
 typedef struct job {
@@ -49,6 +57,7 @@ typedef struct clip {
     int film;                       /* the main film: 2 passes at the budget's bit rate; else constant quality */
     int menu;
     int wide;
+    int pal, height;                /* of the DVD's pictures */
     src_cell *cells;
     int ncells;
     clip_audio audio[8];
@@ -61,6 +70,7 @@ typedef struct clip {
     uint32_t audio_seen, dts_seen, lpcm_seen, mpeg_seen;   /* streams with data, one bit each */
     uint64_t subs_seen;
     int interlaced;
+    clip_rate rate;
     /* set by clip_mux */
     uint32_t end_pts;
     uint8_t *clp;
@@ -82,7 +92,8 @@ uint32_t clip_audio_bytes(const clip *c);     /* sound of all tracks in the .MPS
 uint64_t file_size(const char *path);
 int make_dir(const char *path);
 /* The display time of the k-th picture. */
-uint64_t frame_pts(uint64_t k);
+uint64_t frame_pts(const clip *c, uint64_t k);     /* the UMD's display time of picture k */
+double clip_seconds(const clip *c, uint32_t frames);    /* what the pictures take on the UMD */
 
 /* menus.c */
 typedef struct disc_menus disc_menus;

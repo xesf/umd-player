@@ -154,6 +154,8 @@ static clip *new_clip(disc_menus *m, const pgc *g)
         die("too many clips", NULL);
     snprintf(c->name, sizeof(c->name), "%05d", m->nclips);
     c->wide = g->p.play.wide;
+    c->pal = g->p.play.pal;
+    c->height = g->p.play.height;
     memcpy(c->palette, g->p.play.palette, sizeof(c->palette));
     return c;
 }
@@ -271,8 +273,6 @@ disc_menus *menus_plan(job *j)
                     copy_pgc(g, &p);
                 if (g->ok && g->p.random && g->nprog > 1)
                     fprintf(stderr, "note: a random program chain plays in order (domain %d, set %d, %d)\n", d, v, n);
-                if (g->ok && d < 3 && !p.play.pal && p.play.ncells)
-                    die("this version converts PAL discs only (25 pictures a second); NTSC comes next", NULL);
             }
         }
 
@@ -300,8 +300,6 @@ disc_menus *menus_plan(job *j)
             clip *c = NULL;
             if (!g->ok || g->dom != 3 || g->p.play.ncells == 0 || (i == m->film) != (pass == 0))
                 continue;
-            if (!g->p.play.pal)
-                die("this version converts PAL discs only (25 pictures a second); NTSC comes next", NULL);
             for (int o = 0; o < m->npgc && !c; o++) {    /* chains that play the same cells share a clip */
                 const pgc *q = &m->pgcs[o];
                 int same = q->clip >= 0 && q->dom == 3 && q->vts == g->vts && q->p.play.ncells == g->p.play.ncells &&
@@ -549,8 +547,8 @@ uint8_t *menus_playlist(disc_menus *m, uint32_t *size)
         else
             snprintf(names[i], 16, c->menu ? "Menu %d" : "Title %d", i + 1);
         memcpy(it[i].clip, c->name, sizeof(it[i].clip));
-        it[i].start_pts = (uint32_t)frame_pts(r->marks[0]);
-        it[i].end_pts = (uint32_t)frame_pts(end);
+        it[i].start_pts = (uint32_t)frame_pts(c, r->marks[0]);
+        it[i].end_pts = (uint32_t)frame_pts(c, end);
         t[i].name = names[i];
         t[i].flags = c->menu ? UMD_TITLE_NO_SKIP : 0;
         t[i].items = &it[i];
@@ -561,7 +559,7 @@ uint8_t *menus_playlist(disc_menus *m, uint32_t *size)
             if (k && r->marks[k] >= end)
                 break;
             q->type = UMD_MARK_CHAPTER;
-            q->pts = (uint32_t)frame_pts(r->marks[k]);
+            q->pts = (uint32_t)frame_pts(c, r->marks[k]);
             if (k)
                 snprintf(q->name, sizeof(q->name), "Mark%u", r->marks[k]);
             t[i].mark_count++;
@@ -1018,7 +1016,7 @@ static void put_pgc(text *t, disc_menus *m, pgc *g, const char *id)
         if (g->hold[k] && still != 255 && ps != 255)
             ms = (int)n->ms + 1000 * (still + ps);
         if (g->hold[k] == 2)
-            ms = (int)(c->cells[g->ccell[k]].frames * 1001ull / 24);
+            ms = (int)(clip_seconds(c, c->cells[g->ccell[k]].frames) * 1000);
         put(t, "%s%d, %d, %d, %d, %d, %d, %d, %d", k ? ", " : "", g->title[k], g->chapter[k], still, has_command(g, k) ? n->cmd : 0,
             g->page[k], g->last[k], ms, (g->hold[k] ? 1 : 0) | (g->menu[k] ? 2 : 0));
     }

@@ -176,7 +176,7 @@ Each source type gets its own filter chain:
 |---|---|---|---|
 | NTSC film, soft pulldown (most film DVDs) | none; FFmpeg outputs the 23.976 fps frames | `--fps 24000/1001 --pic-struct` | Same as the film discs |
 | NTSC film, hard telecine | `fieldmatch,decimate` | `--fps 24000/1001 --pic-struct` | Same as the film discs |
-| NTSC interlaced video | `bwdif=mode=send_frame` | `--pic-struct` | 29.97 fps progressive |
+| NTSC video | `bwdif=mode=send_frame` when it is interlaced | `--fps 30000/1001 --pic-struct`, SPS timing 4004 and 240000 | 29.97 fps progressive |
 | PAL film (25 fps) | `scale=720:480`; every picture kept, x264 times them at 23.976 | `--fps 24000/1001 --pic-struct` | 23.976 fps, 4.1% slower |
 | PAL interlaced video (*Mad Max*) | `bwdif=mode=send_frame`, then as PAL film | `--fps 24000/1001 --pic-struct` | 23.976 fps, 4.1% slower |
 
