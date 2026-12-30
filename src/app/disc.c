@@ -1,6 +1,7 @@
 #include "disc.h"
 
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,6 +66,8 @@ struct disc {
     int sprite_count;
     uint32_t layer_id;
     int layer_shown;          /* the menus have something on screen */
+    int menu_wide;            /* the menus drew at the sides, outside a 4:3 picture: player_set_menu_wide */
+    float menu_scale;         /* player_menu_scale of the last player */
     uint32_t presented;       /* layer_id last presented without a player */
     uint64_t circle_since;
     int menus_ended;          /* controller.end: the disc finished, nothing to continue */
@@ -465,6 +468,20 @@ static int layer_has_pixels(const canvas *c)
     return 0;
 }
 
+/* 1 when the menus draw something at the sides of a 4:3 picture, but not across the whole screen,
+   as a cover or a background does. */
+static int layer_uses_sides(const canvas *c)
+{
+    int edge = c->w / 8 - c->w / 60;
+    for (int y = 0; y < c->h; y += 4) {
+        const uint8_t *row = c->rgba + (size_t)y * (size_t)c->stride;
+        for (int x = 0; x < edge; x += 4)
+            if ((row[x * 4 + 3] > 8 || row[(c->w - 1 - x) * 4 + 3] > 8) && !(row[3] > 8 && row[(c->w - 1) * 4 + 3] > 8))
+                return 1;
+    }
+    return 0;
+}
+
 /* A title other than a menu's own video is playing, and has not ended. */
 static int movie_playing(const disc *d)
 {
@@ -652,6 +669,7 @@ int disc_update(disc *d, uint32_t pressed)
         menu_draw(d->m, &d->layer);
         t2 = plat_time_us();
         d->layer_shown = layer_has_pixels(&d->layer);
+        d->menu_wide |= d->layer_shown && layer_uses_sides(&d->layer);
         t3 = plat_time_us();
         d->layer_id++;
         d->perf.draws++;
@@ -663,12 +681,17 @@ int disc_update(disc *d, uint32_t pressed)
         d->hold = 0;
     if (d->pl) {
         player_set_hold(d->pl, d->hold);
+        player_set_menu_wide(d->pl, d->menu_wide);
         player_set_layer(d->pl, d->layer_shown ? d->layer.rgba : NULL, d->layer.w, d->layer.h, d->layer.stride,
                          d->layer_id);
         player_set_sprites(d->pl, plat_draws_sprites() ? d->sprites : NULL, d->sprite_count);
     }
     if (menu_focus || menus_take_input(d)) {
         int tx, ty, down = plat_touch(&tx, &ty);
+        if (down && d->menu_scale > 1) {
+            tx = 480 + (int)lrintf((float)(tx - 480) / d->menu_scale);
+            ty = 272 + (int)lrintf((float)(ty - 272) / d->menu_scale);
+        }
         menu_touch(d->m, down, tx, ty);
     } else {
         menu_touch(d->m, 0, 0, 0);    /* a finger lifted as the menus closed is no tap */
@@ -683,6 +706,8 @@ int disc_update(disc *d, uint32_t pressed)
         player_close(d->pl);
         d->pl = NULL;
     }
+    if (d->pl)
+        d->menu_scale = player_menu_scale(d->pl);
     d->perf.script += t1 - t0;
     d->perf.draw += t2 - t1;
     d->perf.scan += t3 - t2;
@@ -714,6 +739,7 @@ int disc_update(disc *d, uint32_t pressed)
             info.ui_h = d->layer.h;
             info.ui_stride = d->layer.stride;
             info.ui_id = 0x20000000u | d->layer_id;
+            info.ui_scale = d->menu_scale;
             if (plat_draws_sprites()) {
                 info.ui_rgba = NULL;
                 info.ui_sprites = d->sprites;

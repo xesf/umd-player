@@ -95,9 +95,7 @@ int plat_touch(int *x, int *y)
     bx = (int)((long)touch_x * buf_w / phys_w) - box_x;
     by = (int)((long)touch_y * buf_h / phys_h) - box_y;
     soft_touch_point(bx, by, box_w, box_h, x, y);
-    *x = *x < 0 ? 0 : *x > 959 ? 959 : *x;
-    *y = *y < 0 ? 0 : *y > 543 ? 543 : *y;
-    return 1;
+    return 1;                        /* outside 0..959 and 0..543 in the bars around the screen */
 }
 
 int plat_scroll(void)

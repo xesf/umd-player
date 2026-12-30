@@ -73,7 +73,7 @@ int manual_update(uint32_t pressed)
         return 0;
     /* A tap on the top film strip closes the manual on a touch screen; a swipe or a tap below
        it turns the page, on the right or left half. */
-    down = plat_touch(&tx, &ty);
+    down = plat_touch_inside(&tx, &ty);
     if (down && !touch_was) {
         touch_x0 = tx;
         touch_y0 = ty;

@@ -2312,7 +2312,7 @@ static void draw_empty(library *l)
 /* A tap anywhere on the empty library looks again, as ✕ does: a phone may have no buttons. */
 static int empty_tapped(library *l)
 {
-    int x, y, down = plat_touch(&x, &y), tapped = !down && l->touch_down;
+    int x, y, down = plat_touch_inside(&x, &y), tapped = !down && l->touch_down;
     l->touch_down = down;
     return tapped;
 }
@@ -2321,7 +2321,7 @@ static int empty_tapped(library *l)
    DRAG_STEP; a tap on the selected disc plays it, and a tap on one above or below selects it. */
 static uint32_t touch_buttons(library *l)
 {
-    int x, y, down = plat_touch(&x, &y);
+    int x, y, down = plat_touch_inside(&x, &y);
     uint32_t b = 0;
 
     if (down && !l->touch_down) {

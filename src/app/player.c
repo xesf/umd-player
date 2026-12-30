@@ -201,6 +201,8 @@ struct player {
     int menu_mode, menu_request;     /* player_options.menu; Circle asked for the disc menu */
     int interactive;                 /* player_options.interactive */
     int menu_short;                  /* a short title in menu mode: always Fit */
+    int menu_wide;                   /* player_set_menu_wide */
+    float menu_scale;                /* player_menu_scale, from the last present */
     int video_drained;               /* the decoder gave up its last pictures at the stream's end */
     int hold;                        /* player_set_hold: nothing is presented */
     int window_on;                   /* player_set_window */
@@ -1521,6 +1523,11 @@ static void detect_borders(player *p)
     plat_frame_unlock(p->shown);
 }
 
+static plat_rect scaled(plat_rect r, float k)
+{
+    return (plat_rect){0.5f + (r.x - 0.5f) * k, 0.5f + (r.y - 0.5f) * k, r.w * k, r.h * k};
+}
+
 static void present(player *p)
 {
     screen_geom g;
@@ -1543,8 +1550,17 @@ static void present(player *p)
     p->present.dst = g.dst;
     if (p->window_on)
         p->present.dst = (plat_rect){p->window[0], p->window[1], p->window[2], p->window[3]};
+    /* Menus and intros keep their place over the video, so both grow about the middle until the
+       video meets the window's edge. */
+    p->menu_scale = 1;
+    if (menus && !p->window_on && !p->menu_wide) {
+        float kx = area.w / g.dst.w, ky = area.h / g.dst.h, k = kx < ky ? kx : ky;
+        p->menu_scale = k > 1.001f ? k : 1;
+    }
+    p->present.dst = scaled(p->present.dst, p->menu_scale);
+    p->present.ui_scale = p->layer ? p->menu_scale : 1;
     if (p->present.overlay_rgba)
-        p->present.overlay_dst = screen_map(&g, p->sub_x, p->sub_y, p->present.overlay_w, p->present.overlay_h);
+        p->present.overlay_dst = scaled(screen_map(&g, p->sub_x, p->sub_y, p->present.overlay_w, p->present.overlay_h), p->menu_scale);
     p->present.scanlines = settings_get()->scanlines;
     plat_present(p->shown, &p->present);
     p->dirty = 0;
@@ -2083,7 +2099,7 @@ static void touch_menu(player *p, int x, int y)
 
 static void touch_input(player *p)
 {
-    int x, y, down = plat_touch(&x, &y), top, x0, x1, track;
+    int x, y, down = plat_touch_inside(&x, &y), top, x0, x1, track;
     uint64_t t = plat_time_us(), len = p->title->end_pts - p->title->start_pts;
     int bar_visible = p->menu_open || t < p->bar_until;
 
@@ -2733,4 +2749,12 @@ void player_close(player *p)
 void player_set_touch(player *p, int on)
 {
     p->touch_off = !on;
+}
+
+float player_menu_scale(const player *p) { return p->menu_scale > 1 ? p->menu_scale : 1; }
+
+void player_set_menu_wide(player *p, int wide)
+{
+    p->dirty |= p->menu_wide != wide;
+    p->menu_wide = wide;
 }

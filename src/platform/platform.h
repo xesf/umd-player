@@ -161,6 +161,9 @@ typedef struct plat_present_info {
     const uint8_t *ui_rgba;
     int ui_w, ui_h, ui_stride;
     uint32_t ui_id;
+    /* The UI layer enlarged by this about the screen's middle, for the menus of a 4:3 disc on a 4:3
+       window; 0 or 1 for not. Only where plat_video_area is larger than the screen. */
+    float ui_scale;
     /* Where plat_draws_sprites(): pictures in drawing order, the first ui_sprites_below of them
        under the video picture (the library's background, around its icon video) and the rest
        over it; ui_rgba, if any, goes over them all. */
@@ -235,6 +238,16 @@ int plat_display_clock(uint64_t *count, double *period_us);
 /* The front touch screen: 1 while a finger is on it, with its position in 960x544 screen
    pixels. 0 on platforms without one. */
 int plat_touch(int *x, int *y);
+/* The same, moved inside the screen: a window of another shape also reports the bars around it. */
+static inline int plat_touch_inside(int *x, int *y)
+{
+    int down = plat_touch(x, y);
+    if (down) {
+        *x = *x < 0 ? 0 : *x > 959 ? 959 : *x;
+        *y = *y < 0 ? 0 : *y > 543 ? 543 : *y;
+    }
+    return down;
+}
 /* 1 when the touch screen is the main way to use the app (a phone or a tablet): the screens
    then draw bigger rows and buttons to tap. 0 where buttons or a keyboard do it. */
 int plat_touch_ui(void);

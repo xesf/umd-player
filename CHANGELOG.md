@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- On screens that are not 16:9 (4:3 handhelds, tall phones), movies and DVDs use the whole screen on Android. Before, a 4:3 show on a 4:3 screen had black bars on all four sides.
+- On screens that are not 16:9 (4:3 handhelds, tall phones), movies and DVDs use the whole screen on Android. Before, a 4:3 show on a 4:3 screen had black bars on all four sides. The menus and intros of 4:3 discs grow with their video.
 - Zoom finds the black bars inside the picture on DVDs too.
 - A track whose language the disc does not give shows as Unknown, and Hebrew is named on discs that use its old code.
 - `dvd2umd`: the sound now goes up to 15 kHz, as on commercial discs. Before, everything above 4.5 kHz was missing, which sounded dull, as in a tunnel. This needs the new patch for the sound encoder: see the README. Convert older images again in a new work folder.

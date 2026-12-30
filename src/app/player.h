@@ -82,6 +82,11 @@ void player_set_window(player *p, const float *dst);
    display again when rgba is NULL. id changes when the picture changes. */
 /* 0 while something else (the disc's menus) takes the touch screen. */
 void player_set_touch(player *p, int on);
+/* How much larger than the app's screen the disc's menus and intros show (their video and the
+   layer), so that a 4:3 disc fills a 4:3 window: 1 or more. wide 1: the menus use the sides, which
+   that would cut off, so they stay as they are. */
+float player_menu_scale(const player *p);
+void player_set_menu_wide(player *p, int wide);
 void player_set_layer(player *p, const uint8_t *rgba, int w, int h, int stride, uint32_t id);
 /* With the layer, where the GPU draws the menus (plat_draws_sprites): their pictures, drawn
    instead of the layer's pixels. They stay the caller's. */

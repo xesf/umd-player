@@ -290,7 +290,8 @@ void soft_compose(uint8_t *out, int w, int h, int stride, plat_frame *frame, con
                       to_box(info->overlay_dst, w, h));
     }
     if (info->ui_rgba) {
-        box all = to_box((plat_rect){0, 0, 1, 1}, w, h);
+        float k = info->ui_scale > 1 ? info->ui_scale : 1;
+        box all = to_box((plat_rect){0.5f - k / 2, 0.5f - k / 2, k, k}, w, h);
         draw_rgba(out, w, h, stride, info->ui_rgba, info->ui_w, info->ui_h, info->ui_stride, all);
     }
     /* For testing without a screen: UMD_SNAPSHOT=file.ppm saves the picture presented after
