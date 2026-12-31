@@ -56,6 +56,7 @@ typedef struct run {                    /* a UMD title: cells first..last of a c
     int hold, film;
     uint32_t marks[256];                /* pictures; the first is the start */
     int nmarks;
+    int spaced;                         /* the marks after the first are ours: space_chapters */
     uint32_t end;
 } run;
 
@@ -449,6 +450,27 @@ static void join_holds(disc_menus *m)
     free(old);
 }
 
+/* A long title that is one chapter on the DVD, as the episodes of Surface are, gets one every
+   five minutes, so the chapter keys have somewhere to go. The script knows the cells by the DVD's
+   own chapters; for a number without a cell it stays in the cell that plays. */
+#define CHAPTER_SECONDS 300
+static void space_chapters(disc_menus *m)
+{
+    for (int i = 0; i < m->nruns; i++) {
+        run *r = &m->runs[i];
+        const clip *c = &m->clips[r->clip];
+        double seconds = clip_seconds(c, r->end - r->marks[0]);
+        uint32_t step = (uint32_t)((r->end - r->marks[0]) * (CHAPTER_SECONDS / seconds));
+        if (c->menu || r->hold || r->nmarks != 1 || seconds * 1000 < SHORT_MS)
+            continue;
+        r->spaced = 1;
+        while (r->nmarks < 99 && r->marks[r->nmarks - 1] + step + step / 2 <= r->end) {
+            r->marks[r->nmarks] = r->marks[r->nmarks - 1] + step;
+            r->nmarks++;
+        }
+    }
+}
+
 /* Cuts every chain into runs of cells that play through, each a UMD title: a run ends at a cell
    with a command, and a cell that holds its picture is one of its own. Needs the clips' picture
    counts, so it runs after the extraction. */
@@ -519,6 +541,7 @@ static void plan_runs(disc_menus *m)
             }
         }
     join_holds(m);
+    space_chapters(m);
 }
 
 int menus_marks(disc_menus *m, int clip_index, uint32_t *marks, int max)
@@ -571,6 +594,15 @@ uint8_t *menus_playlist(disc_menus *m, uint32_t *size)
                 break;
             q->type = UMD_MARK_CHAPTER;
             q->pts = (uint32_t)frame_pts(c, r->marks[k]);
+            if (k && r->spaced) {
+                /* on a seek point, also with video that was encoded without these chapters */
+                umdv_clip ci;
+                umdv_ep ep;
+                if (umdv_clip_parse(c->clp, c->clp_size, &ci) == 0) {
+                    umdv_clip_ep(&ci, umdv_clip_find(&ci, q->pts), &ep);
+                    q->pts = ep.pts;
+                }
+            }
             if (k)
                 snprintf(q->name, sizeof(q->name), "Mark%u", r->marks[k]);
             t[i].mark_count++;

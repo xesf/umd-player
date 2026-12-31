@@ -415,6 +415,7 @@ Every title, and every PGC of the disc's menus and of each title set's menus in 
 
 - Each title is a clip; titles that play the same cells share one. All the menu cells of the VMG, and of each title set, are one clip, so going from menu to menu is a jump inside the open clip.
 - PGCs are cut into runs of cells that play through. Each run is a UMD title with a chapter at each cell (menus) or program (titles). A run ends at a cell with a command.
+- A title of 10 minutes or more with one chapter gets a mark every 5 minutes, on a seek point (`space_chapters` in `menus.c`). The script finds no cell for these numbers and stays in the cell that plays.
 - A still is video too, in full quality: its picture for the cell's time, a chapter mark, and half a second more. The script plays it as one chapter (`play(1, ...)`), which holds the picture at the mark.
 - The film is encoded in 2 passes with what the budget leaves; everything else in one pass at constant quality (CRF 20).
 - A DTS track beside an AC-3 track of the same language is left out (both would become the same stereo track).

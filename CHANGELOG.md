@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `dvd2umd`: a title of 10 minutes or more that is a single chapter on the DVD, as the episodes of some series are, gets a chapter every 5 minutes. For a disc that is already converted, run the same command again with its work folder: the video is not encoded again.
+
 ## v1.3.2 (2026-12-30)
 
 - On screens that are not 16:9 (4:3 handhelds, tall phones), movies and DVDs use the whole screen on Android. Before, a 4:3 show on a 4:3 screen had black bars on all four sides. The menus and intros of 4:3 discs grow with their video. The library, settings, manual, time bar and options use the whole 4:3 screen too, and the library shows more movies at once.

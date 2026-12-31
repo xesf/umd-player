@@ -46,6 +46,6 @@ To check:
 - [x] `dvd2umd`: on the PSP-2000, *Star Wars* slowed down and crashed (reported 2026-12-24). Cause: the SPS timing. Fixed on 2026-12-30, and confirmed on the PSP.
 - [x] `dvd2umd`: dull sound, as in a tunnel, on a PSP Street. Cause: the encoder left out everything above 4.5 kHz. Fixed in v1.3.2, and confirmed on the PSP (2026-12-31).
 - [ ] `dvd2umd`: an NTSC film DVD, with menus. Video was converted from a real disc (*Tokyo Dome*); film was only tested on a made-up clip.
-- [ ] `dvd2umd`: 4:3 discs (*Surface*, the menus of *Live at Slane Castle*): in PPSSPP the picture fills the screen and the highlights are off. Find out if a PSP does the same.
+- [x] `dvd2umd`: 4:3 menus (*Live at Slane Castle*) and NTSC video (*Tokyo Dome*) look and play right on a PSP Street (2026-12-31). The stretched picture is PPSSPP's own.
 - [x] `dvd2umd`: *Star Wars* on the PSP, with a compressed menu file (2026-12-23).
 - [ ] `dvd2umd`: the two full-disc images on the Vita, in umdplayer and in Adrenaline (see [docs/plan/dvd-to-umd.md](docs/plan/dvd-to-umd.md)).
