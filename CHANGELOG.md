@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.3 (2026-12-31)
 
 - `dvd2umd`: a title of 10 minutes or more that is a single chapter on the DVD, as the episodes of some series are, gets a chapter every 5 minutes. For a disc that is already converted, run the same command again with its work folder: the video is not encoded again.
 
